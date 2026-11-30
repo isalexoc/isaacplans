@@ -57,6 +57,7 @@ export const MODEL_TEMPLATE_IDS = [
   "out_of_license",
   "self_booking_link",
   "ask_time_preference",
+  "ai_question",
 ] as const satisfies readonly TemplateId[];
 
 export type ModelTemplateId = (typeof MODEL_TEMPLATE_IDS)[number];

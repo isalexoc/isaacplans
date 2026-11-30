@@ -58,6 +58,14 @@ export type AiSetterConfig = {
   appointmentMinutes: number;
   /** Answer HELP/AYUDA with the fixed help text. Turn off if the carrier / GHL already answers HELP. */
   replyToHelp: boolean;
+  /**
+   * Upfront AI note on the first message ("…my AI assistant…"). Off by default (Isaac, 2026-11-30):
+   * texts go out in Isaac's own first-person voice, and every free-text draft is approved by him.
+   * Either way the AI never claims to be a person and answers honestly when a lead sincerely
+   * asks whether they are texting with a bot (`ai_question`). On also makes the guard strict about
+   * first-person claims ("I'll call you", "it's Isaac"), the assistant voice.
+   */
+  discloseAi: boolean;
 };
 
 export const AI_SETTER_QUEUE_PATH = "/api/queue/ai-setter";
@@ -213,6 +221,7 @@ export function getAiSetterConfig(env: NodeJS.ProcessEnv = process.env): AiSette
     appendStopFooter: parseBool(env.AI_SETTER_APPEND_STOP, true),
     appointmentMinutes: parseIntInRange(env.AI_SETTER_APPOINTMENT_MINUTES, 30, 10, 120),
     replyToHelp: parseBool(env.AI_SETTER_REPLY_HELP, true),
+    discloseAi: parseBool(env.AI_SETTER_DISCLOSE_AI, false),
   };
 }
 

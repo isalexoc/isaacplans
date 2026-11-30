@@ -56,7 +56,7 @@ import {
 } from "./config";
 import { buildUserContent, refreshOfferLabels, renderThread, type TurnFacts } from "./context";
 import { guardFreeText } from "./guard";
-import { composeText, dispatchOutbound, needsDisclosure, type DispatchContext, type DispatchResult } from "./outbound";
+import { composeWithIntro, dispatchOutbound, introDecision, introParts, type DispatchContext, type DispatchResult } from "./outbound";
 import { BOOKING_PATHS, PRODUCT_LABELS, calendarIdFor, languageFromTags, productFromSignals, topicPhrase } from "./product";
 import { buildSystemPrompt } from "./prompts";
 import { clip, detectMessageLanguage, sanitizeForRecord, toE164Nanp } from "./text-utils";
@@ -730,9 +730,8 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
       log.warn("Template missing vars", { contactId, templateId, missing: rendered.missing });
       return null;
     }
-    const includeDisclosure = needsDisclosure(leadForText, replyChannel, now);
-    const includeStop = includeDisclosure && config.appendStopFooter;
-    const text = composeText(rendered.text, { lang, register, firstName, brand: config.brandName, includeDisclosure, includeStop });
+    const parts = introParts(leadForText, replyChannel, now, config);
+    const text = composeWithIntro(rendered.text, parts, { lang, register, firstName, brand: config.brandName });
     const res = await dispatchOutbound(
       ctx.ports,
       {
@@ -747,8 +746,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
         notBefore,
         decision: {
           ...baseDecision,
-          includesDisclosure: includeDisclosure,
-          includesStop: includeStop,
+          ...introDecision(parts),
           offeredSlots: extra.offered ?? null,
           clearOffers: extra.clearOffers ?? false,
           leadStatusAtCreation: extra.statusAfter ?? lead.status,
@@ -931,7 +929,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
       ...extra,
     });
 
-    const draftDisclosure = needsDisclosure(leadForText, replyChannel, now);
+    const draftIntro = introParts(leadForText, replyChannel, now, config);
     const guardCtx = () => ({
       channel: replyChannel,
       lang,
@@ -945,7 +943,9 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
       offeredSlotLabels: [...toolState.offeredThisTurn, ...liveOffers].map((s) => s.label),
       threadText: unhandled.map((m) => m.body).join("\n"),
       // The guard sees the model's words only; the AI notice + STOP the code adds cost ~1 segment.
-      maxSmsSegments: draftDisclosure ? 2 : 3,
+      maxSmsSegments: draftIntro.aiNote ? 2 : 3,
+      // Isaac's own voice (no upfront AI note): first-person lines are his; only lies about being a person are flagged.
+      agentVoice: !config.discloseAi,
     });
 
     /** One path for the first answer AND the answer after a guard retry. */
@@ -1021,9 +1021,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
             });
             return handoff("guard_failed", false, "", usage, patchNow());
           }
-          const includeDisclosure = draftDisclosure;
-          const includeStop = includeDisclosure && config.appendStopFooter;
-          const finalText = composeText(decision.text, { lang, register, firstName, brand: config.brandName, includeDisclosure, includeStop });
+          const finalText = composeWithIntro(decision.text, draftIntro, { lang, register, firstName, brand: config.brandName });
           const offeredInText = toolState.offeredThisTurn.filter((s) => finalText.includes(s.label));
           const res2 = await dispatchOutbound(
             ctx.ports,
@@ -1039,8 +1037,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
               notBefore,
               decision: {
                 ...baseDecision,
-                includesDisclosure: includeDisclosure,
-                includesStop: includeStop,
+                ...introDecision(draftIntro),
                 offeredSlots: offeredInText.length > 0 ? offeredInText : null,
                 clearOffers: Boolean(booking),
                 leadStatusAtCreation: (bookingPatch.status as LeadRecord["status"] | undefined) ?? lead.status,

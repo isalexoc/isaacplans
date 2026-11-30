@@ -38,6 +38,13 @@ export type GuardContext = {
   /** The thread as the model saw it: every number in the text must come from here or above. */
   threadText: string;
   maxSmsSegments: number;
+  /**
+   * The text speaks as Isaac in the first person (AI_SETTER_DISCLOSE_AI off: he approves every
+   * draft). "I'll call you", "it's Isaac", "le llamo" or a "- Isaac" sign-off are then his own
+   * words; an outright lie about being a person ("I'm a real person", "not a bot") is still
+   * flagged. Unset/false: the assistant voice, where any first-person claim to be Isaac is flagged.
+   */
+  agentVoice?: boolean;
 };
 
 export type GuardResult = {
@@ -330,6 +337,8 @@ const HUMAN_CLAIMS = [
   "not an ai",
 ];
 
+const EXPLICIT_HUMAN_CLAIMS = wordPattern(HUMAN_CLAIMS.map(escapeRegex));
+
 /** Agent names as regex alternatives (full name and first name), `fold`ed or, for `lowerWithAccents` text, accented. */
 function agentNameForms(agentNames: string[], keepAccents = false): string[] {
   const norm = keepAccents ? lowerWithAccents : fold;
@@ -423,6 +432,14 @@ function wordRuleViolations(folded: string, accented: string, ctx: GuardContext)
     ...moneyViolations(folded),
     ...findAll(withoutAvailabilityFree(folded, ctx.agentNames), PROMISE_WORDS).map((w) => `promise:${w}`),
     ...findAll(withoutNoPressure(folded), HEALTH_WORDS).map((w) => `health:${w}`),
+    ...humanClaimViolations(folded, accented, signOff, ctx),
+  ];
+}
+
+/** Lies about being a person, always; first-person claims to be Isaac only in the assistant voice. */
+function humanClaimViolations(folded: string, accented: string, signOff: RegExpExecArray | null, ctx: GuardContext): string[] {
+  if (ctx.agentVoice) return findAll(folded, EXPLICIT_HUMAN_CLAIMS).map((w) => `human_claim:${w}`);
+  return [
     ...findAll(folded, humanClaimPattern(ctx.agentNames)).map((w) => `human_claim:${w}`),
     ...findAll(accented, accentedClaimPattern(ctx.agentNames)).map((w) => `human_claim:${w}`),
     ...(signOff ? [`human_claim:${signOff[1]}`] : []),

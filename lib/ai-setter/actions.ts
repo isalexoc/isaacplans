@@ -12,7 +12,7 @@ import { slotsByZone, validateSchedule } from "./availability";
 import { classifyOutbound, newestInbound } from "./classify";
 import { getAiSetterConfig, type AiSetterConfig } from "./config";
 import { flagCode, guardFreeText } from "./guard";
-import { composeText, needsDisclosure } from "./outbound";
+import { composeText, composeWithIntro, introDecision, introParts } from "./outbound";
 import { calendarIdFor } from "./product";
 import { buildPorts, missingConfig } from "./process";
 import { approveTemplate, revokeTemplate, saveSchedule, setBusyUntil, setPaused } from "./settings";
@@ -118,6 +118,7 @@ function editViolations(ports: AiSetterPorts, text: string, msg: MessageRecord, 
       .filter(Boolean),
     threadText: text,
     maxSmsSegments: 10,
+    agentVoice: !ports.config.discloseAi,
   });
   const labels = check.violations.map((v) => EDIT_BLOCKING.get(flagCode(v))).filter((l): l is string => Boolean(l));
   return [...new Set(labels)];
@@ -131,7 +132,7 @@ function siteHostOf(siteUrl: string): string {
   }
 }
 
-/** An edit must keep the AI notice and the STOP line the original carried. */
+/** An edit must keep the AI notice (when the original had one) and the STOP line the original carried. */
 function ensureNotices(
   text: string,
   msg: { decision: Record<string, unknown> | null },
@@ -296,16 +297,8 @@ async function callNowCalling(ports: AiSetterPorts, contactId: string): Promise<
     // notice when this becomes the lead's first AI text on the channel.
     await store.supersedePendingDrafts(contactId, "call_now_calling");
     const now = ports.now();
-    const includeDisclosure = needsDisclosure(lead, channel, now);
-    const includeStop = includeDisclosure && config.appendStopFooter;
-    const body = composeText(rendered.text, {
-      lang,
-      register,
-      firstName: lead.firstName,
-      brand: config.brandName,
-      includeDisclosure,
-      includeStop,
-    });
+    const parts = introParts(lead, channel, now, config);
+    const body = composeWithIntro(rendered.text, parts, { lang, register, firstName: lead.firstName, brand: config.brandName });
     // Isaac's tap IS the approval of this one message.
     const msg = await store.createMessage({
       contactId,
@@ -324,8 +317,7 @@ async function callNowCalling(ports: AiSetterPorts, contactId: string): Promise<
         channel,
         leadStatusAtCreation: lead.status,
         compliance: false,
-        includesDisclosure: includeDisclosure,
-        includesStop: includeStop,
+        ...introDecision(parts),
         contextAt: now.toISOString(),
         inReplyToAt: newest?.dateAdded.toISOString() ?? null,
         referenceAt: now.toISOString(),

@@ -15,16 +15,15 @@ templates, so they go out at once):
 ```
 Lead · SMS · Tue 7:42 pm   Hola, ¿cuánto cuesta lo de gastos finales?
 
-AI · price_redirect        Hola María, le responde el asistente de IA (inteligencia artificial) de
-                           Isaac Plans Insurance. ¡Buena pregunta! Depende de su edad, el estado
-                           donde vive y lo que quiera cubrir; Isaac le da los números exactos en
-                           una llamada de 15 minutos. ¿Mañana a las 10 de la mañana o el jueves a
-                           la 1 de la tarde? Responda STOP para no recibir más mensajes.
+AI · price_redirect        Hola María, ¡buena pregunta! Depende de su edad, su estado y lo que
+                           quiera cubrir. Se lo explico en un par de minutos por teléfono. ¿Le
+                           queda bien mañana a las 10 de la mañana o el jueves a la 1 de la
+                           tarde? Responda STOP para no recibir más mensajes.
 
 Lead                       Mañana a las 10 está bien
 
-AI · confirm_booking       ¡Listo! Isaac le llamará mañana a las 10 de la mañana desde el
-                           (540) 426-1804. Guarde su número: isaacplans.com/isaac-orraiz.vcf.
+AI · confirm_booking       ¡Listo! Le llamo mañana a las 10 de la mañana desde el
+                           (540) 426-1804. Guarde mi número: isaacplans.com/isaac-orraiz.vcf.
                            ¿Necesita otro horario? Responda aquí.
 
 GHL                        Appointment on the Final Expense (ES) calendar, assigned to Isaac,
@@ -201,13 +200,21 @@ goes out (`lib/ai-setter/compliance.ts`, `send.ts`, `guard.ts`).
    read (Sanity down) → Isaac takes over; nothing is offered unchecked.
 7. **Medicare and health go to Isaac.** Any mention of Medicare, Medigap or Part D / Parte D hands
    the lead to Isaac, and so do health conditions and medications. Nobody is excluded by age.
-8. **AI disclosure, brand and STOP, added by the code.** The AI's first message on each channel,
-   the first after 7 quiet days and the first after a pause or a handoff open with "Hi María, this
-   is Isaac Plans Insurance's AI assistant (automated)." / "Hola María, le responde el asistente
-   de IA (inteligencia artificial) de Isaac Plans Insurance." They end with "Reply STOP to opt
-   out." / "Responda STOP para no recibir más mensajes." The model never writes these lines. It
-   never claims to be human or to be Isaac; asked, it says it's Isaac's AI assistant and that the
-   lead can write ISAAC to reach him.
+8. **Isaac's own voice; greeting and STOP added by the code** (Isaac, 2026-11-30). Every template
+   is written in Isaac's first person ("Can I give you a quick call…", "Le llamo…") and a call is
+   always "a couple of minutes" / "un par de minutos", never a number of minutes. The AI's own
+   drafts are written in his voice too, and each one waits for his approval. The first message
+   on each channel, the first after 7 quiet days and the first after a pause or a handoff open
+   with "Hi María," / "Hola María," and end with "Reply STOP to opt out." / "Responda STOP para
+   no recibir más mensajes." (carrier rule). Isaac's CRM already appends its own STOP line to the
+   first SMS, so production runs with `AI_SETTER_APPEND_STOP=false` (no second line). There is
+   **no upfront AI note** unless
+   `AI_SETTER_DISCLOSE_AI=true` (then: "this is Isaac Plans Insurance's AI assistant
+   (automated)", and the AI writes as Isaac's assistant). Either way the AI never claims to be a
+   person or denies using AI: a lead who sincerely asks whether they're texting with a bot gets
+   the `ai_question` template, "I use an AI assistant to help me answer texts quickly, but I'm
+   the one who'll call you." (Utah requires that honest answer; Colorado's AI law may expect an
+   upfront note for Colorado leads: check with counsel, and turn the note on if so.)
 9. **No prices, health or advice.** The prompt forbids prices, amounts, eligibility, approvals,
    guarantees, health or legal opinions, product details and "free". On free text the guard also
    blocks:
@@ -216,8 +223,10 @@ goes out (`lib/ai-setter/compliance.ts`, `send.ts`, `guard.ts`).
    - any name, date or number that isn't in the thread;
    - links other than the allowed ones, emoji in SMS, and more than 3 SMS segments (2 when the
      code will add the AI notice and STOP);
-   - a draft that writes "(automated)" or "STOP" itself: those lines are the code's. "I'm Isaac's
-     AI assistant" is allowed, since it's the honest answer to "are you a bot?".
+   - a draft that writes "(automated)" or "STOP" itself: those lines are the code's;
+   - an outright lie about being a person ("I'm a real person", "I'm not a bot", "no soy un
+     robot"). In Isaac's voice, "I'll call you", "it's Isaac" or "le llamo" are his own words and
+     pass; with `AI_SETTER_DISCLOSE_AI=true` any first-person claim to be Isaac is blocked.
 
    A failing draft is regenerated once with the failures listed. If it fails again, it goes to
    Isaac and the lead gets the fixed "Isaac will answer you personally" message. A model refusal
@@ -429,7 +438,8 @@ also takes `AI_SETTER_DRY_RUN=false`.
 | `AI_SETTER_AGENT_PHONE` | no | `(540) 426-1804` | The number leads are told Isaac calls from (booking confirmation, HELP). |
 | `AI_SETTER_AGENT_FIRST_NAME` | no | `Isaac` | Name used in the texts. |
 | `AI_SETTER_AGENT_FULL_NAME` | no | `Isaac Orraiz` | Name in the HELP reply and the system prompt. |
-| `AI_SETTER_BRAND_NAME` | no | `Isaac Plans Insurance` | Brand in the AI disclosure and the HELP reply. |
+| `AI_SETTER_BRAND_NAME` | no | `Isaac Plans Insurance` | Brand in the HELP reply (and in the AI note when it's on). |
+| `AI_SETTER_DISCLOSE_AI` | no | `false` | `true` adds the upfront AI note to the first message and switches the AI to the assistant voice. Off: texts speak as Isaac; the honest `ai_question` answer still goes to anyone who asks. |
 | `NEXT_PUBLIC_SITE_URL` | no | `https://www.isaacplans.com` | Already set. Links in texts and alerts. |
 | `AI_SETTER_APPOINTMENT_MINUTES` | no | `30` | Length of a booked call, 10–120. Must match the calendars' slot length, which `--calendars` prints. |
 | `AI_SETTER_DEBOUNCE_SECONDS` | no | `20` | Wait after a message before the turn runs, so a burst gets one reply (0–120). |
