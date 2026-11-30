@@ -136,7 +136,8 @@ async function afterSent(ports: AiSetterPorts, msg: MessageRecord, lead: LeadRec
   const now = ports.now();
   const d = decisionOf(msg);
   const patch: Partial<LeadRecord> = { lastAiOutboundAt: now };
-  if (d.includesDisclosure === true) {
+  // An intro went out (greeting + STOP, and the AI note when it's on): the next one is due in 7 days.
+  if (d.introduced === true || d.includesDisclosure === true) {
     patch.disclosedChannels = { ...(lead?.disclosedChannels ?? {}), [msg.channel]: now.toISOString() };
   }
   const offered = offeredOf(msg);

@@ -6,6 +6,11 @@
  * Every template has three variants: English, Spanish "usted" (the default register) and Spanish
  * "tú". Any wording change changes `templateHash`, which sends the template back for re-approval.
  *
+ * Voice: Isaac himself, first person ("I'll call you", "le llamo"): the texts are his own words,
+ * approved by him once (Isaac, 2026-11-30). A call is always "a couple of minutes" / "un par de
+ * minutos", never a number of minutes. `ai_question` is the honest answer when a lead sincerely
+ * asks whether they're texting with a bot.
+ *
  * Brand voice: no "insurance / policy / premium" and no "seguro / póliza / prima"; the brand only
  * arrives through {brand}. English uses ASCII punctuation (straight quotes, "-"). Latin-American,
  * gender-neutral Spanish. One call to action per message. The code adds the greeting, the AI
@@ -41,7 +46,8 @@ export type TemplateId =
   | "optout_clarify"
   | "media_received"
   | "self_booking_link"
-  | "ask_time_preference";
+  | "ask_time_preference"
+  | "ai_question";
 
 /** Every placeholder a template may use. */
 export type TemplateVarName =
@@ -86,119 +92,120 @@ type TemplateText = { en: string; es: Record<Register, string> };
 
 const TEMPLATE_TEXTS: Record<TemplateId, TemplateText> = {
   offer_times: {
-    en: "Can Isaac call you {slotA} or {slotB}?",
+    en: "Can I give you a quick call {slotA} or {slotB}?",
     es: {
-      usted: "¿Le puede llamar Isaac {slotA} o {slotB}?",
-      tu: "¿Te puede llamar Isaac {slotA} o {slotB}?",
+      usted: "¿Le puedo hacer una llamada rápida {slotA} o {slotB}?",
+      tu: "¿Te puedo hacer una llamada rápida {slotA} o {slotB}?",
     },
   },
   offer_one_time: {
-    en: "Can Isaac call you {slotA}?",
+    en: "Can I give you a quick call {slotA}?",
     es: {
-      usted: "¿Le puede llamar Isaac {slotA}?",
-      tu: "¿Te puede llamar Isaac {slotA}?",
+      usted: "¿Le puedo hacer una llamada rápida {slotA}?",
+      tu: "¿Te puedo hacer una llamada rápida {slotA}?",
     },
   },
   offer_times_now: {
-    en: "Can Isaac call you now, or is {slotA} better?",
+    en: "Can I call you now, or is {slotA} better?",
     es: {
-      usted: "¿Le puede llamar Isaac ahora, o prefiere {slotA}?",
-      tu: "¿Te puede llamar Isaac ahora, o prefieres {slotA}?",
+      usted: "¿Le puedo llamar ahora, o prefiere {slotA}?",
+      tu: "¿Te puedo llamar ahora, o prefieres {slotA}?",
     },
   },
   price_redirect: {
-    en: "Good question! It depends on your age, your state and what you want covered, so Isaac gives you exact numbers on a quick 15-minute call. {slotA} or {slotB}?",
+    en: "Good question! It depends on your age, your state and what you want covered. I can explain it in a couple of minutes on a quick call. Does {slotA} or {slotB} work?",
     es: {
       usted:
-        "¡Buena pregunta! Depende de su edad, el estado donde vive y lo que quiera cubrir; Isaac le da los números exactos en una llamada de 15 minutos. ¿{slotA} o {slotB}?",
-      tu: "¡Buena pregunta! Depende de tu edad, el estado donde vives y lo que quieras cubrir; Isaac te da los números exactos en una llamada de 15 minutos. ¿{slotA} o {slotB}?",
+        "¡Buena pregunta! Depende de su edad, su estado y lo que quiera cubrir. Se lo explico en un par de minutos por teléfono. ¿Le queda bien {slotA} o {slotB}?",
+      tu: "¡Buena pregunta! Depende de tu edad, tu estado y lo que quieras cubrir. Te lo explico en un par de minutos por teléfono. ¿Te queda bien {slotA} o {slotB}?",
     },
   },
   info_redirect: {
-    en: "Of course! Since it depends on your situation, Isaac explains it in about 15 minutes. {slotA} or {slotB}?",
+    en: "Of course! It depends on your situation, so it's easier if I explain it in a couple of minutes on a quick call. Does {slotA} or {slotB} work?",
     es: {
-      usted: "¡Con gusto! Como depende de su caso, Isaac se lo explica en unos 15 minutos. ¿{slotA} o {slotB}?",
-      tu: "¡Con gusto! Como depende de tu caso, Isaac te lo explica en unos 15 minutos. ¿{slotA} o {slotB}?",
+      usted:
+        "¡Con gusto! Depende de su caso, así que es más fácil si se lo explico en un par de minutos por teléfono. ¿Le queda bien {slotA} o {slotB}?",
+      tu: "¡Con gusto! Depende de tu caso, así que es más fácil si te lo explico en un par de minutos por teléfono. ¿Te queda bien {slotA} o {slotB}?",
     },
   },
   who_is_this: {
-    en: "You asked us about {topic}. Isaac is a licensed agent and would like to help. Can he call you {slotA} or {slotB}?",
+    en: "You asked about {topic}. I'm a licensed agent and I can help you. Can I give you a quick call {slotA} or {slotB}?",
     es: {
       usted:
-        "Usted nos pidió información sobre {topic}. Isaac es agente con licencia y le quiere ayudar. ¿Le puede llamar {slotA} o {slotB}?",
-      tu: "Nos pediste información sobre {topic}. Isaac es agente con licencia y te quiere ayudar. ¿Te puede llamar {slotA} o {slotB}?",
+        "Usted pidió información sobre {topic}. Soy agente con licencia y le puedo ayudar. ¿Le puedo hacer una llamada rápida {slotA} o {slotB}?",
+      tu: "Pediste información sobre {topic}. Soy agente con licencia y te puedo ayudar. ¿Te puedo hacer una llamada rápida {slotA} o {slotB}?",
     },
   },
   confirm_booking: {
-    en: "You're all set! Isaac will call you {when} from {agentPhone}. Save his number: {vcardUrl}. Need another time? Just reply here.",
+    en: "You're all set! I'll call you {when} from {agentPhone}. Save my number: {vcardUrl}. Need a different time? Just reply here.",
     es: {
       usted:
-        "¡Listo! Isaac le llamará {when} desde el {agentPhone}. Guarde su número: {vcardUrl}. ¿Necesita otro horario? Responda aquí.",
-      tu: "¡Listo! Isaac te llamará {when} desde el {agentPhone}. Guarda su número: {vcardUrl}. ¿Necesitas otro horario? Responde aquí.",
+        "¡Listo! Le llamo {when} desde el {agentPhone}. Guarde mi número: {vcardUrl}. ¿Necesita otro horario? Responda aquí.",
+      tu: "¡Listo! Te llamo {when} desde el {agentPhone}. Guarda mi número: {vcardUrl}. ¿Necesitas otro horario? Responde aquí.",
     },
   },
   confirm_reschedule: {
-    en: "Done! Your call with Isaac is now {when}. He'll call from {agentPhone}.",
+    en: "Done! I'll call you {when} instead, from {agentPhone}.",
     es: {
-      usted: "¡Listo! Su llamada con Isaac quedó para {when}. Le llamará desde el {agentPhone}.",
-      tu: "¡Listo! Tu llamada con Isaac quedó para {when}. Te llamará desde el {agentPhone}.",
+      usted: "¡Listo! Ahora le llamo {when}, desde el {agentPhone}.",
+      tu: "¡Listo! Ahora te llamo {when}, desde el {agentPhone}.",
     },
   },
   confirm_cancel: {
-    en: "Done, I canceled your call with Isaac. If you want another time, just reply here.",
+    en: "Done, I canceled our call. If you'd like another time, just reply here.",
     es: {
-      usted: "Listo, cancelé su llamada con Isaac. Si quiere otro horario, responda aquí.",
-      tu: "Listo, cancelé tu llamada con Isaac. Si quieres otro horario, responde aquí.",
+      usted: "Listo, cancelé nuestra llamada. Si quiere otro horario, responda aquí.",
+      tu: "Listo, cancelé nuestra llamada. Si quieres otro horario, responde aquí.",
     },
   },
   existing_appointment: {
-    en: "You already have your call with Isaac {when}. Does that still work for you?",
+    en: "We already have a call set for {when}. Does that still work for you?",
     es: {
-      usted: "Ya tiene su llamada con Isaac {when}. ¿Le sigue quedando bien?",
-      tu: "Ya tienes tu llamada con Isaac {when}. ¿Te sigue quedando bien?",
+      usted: "Ya tenemos una llamada para {when}. ¿Le sigue quedando bien?",
+      tu: "Ya tenemos una llamada para {when}. ¿Te sigue quedando bien?",
     },
   },
   call_now_checking: {
-    en: "Great, let me check if Isaac is free right now.",
+    en: "Great, let me see if I can call you in the next few minutes.",
     es: {
-      usted: "Perfecto, déjeme ver si Isaac está libre ahora mismo.",
-      tu: "Perfecto, déjame ver si Isaac está libre ahora mismo.",
+      usted: "Perfecto, déjeme ver si le puedo llamar en los próximos minutos.",
+      tu: "Perfecto, déjame ver si te puedo llamar en los próximos minutos.",
     },
   },
   call_now_calling: {
-    en: "Isaac is calling you now from {agentPhone}.",
+    en: "Calling you now from {agentPhone}.",
     es: {
-      usted: "Isaac le está llamando ahora desde el {agentPhone}.",
-      tu: "Isaac te está llamando ahora desde el {agentPhone}.",
+      usted: "Le estoy llamando ahora desde el {agentPhone}.",
+      tu: "Te estoy llamando ahora desde el {agentPhone}.",
     },
   },
   call_now_unavailable: {
-    en: "Isaac can't take a call right now. Can he call you {slotA} or {slotB}?",
+    en: "I can't take a call right now. Can I call you {slotA} or {slotB}?",
     es: {
-      usted: "Isaac no puede atender una llamada en este momento. ¿Le puede llamar {slotA} o {slotB}?",
-      tu: "Isaac no puede atender una llamada en este momento. ¿Te puede llamar {slotA} o {slotB}?",
+      usted: "Ahora mismo no puedo llamarle. ¿Le puedo llamar {slotA} o {slotB}?",
+      tu: "Ahora mismo no puedo llamarte. ¿Te puedo llamar {slotA} o {slotB}?",
     },
   },
   handoff_hold: {
-    en: "Thanks! Isaac will reply to you personally {eta}.",
+    en: "Thanks! I'll get back to you personally {eta}.",
     es: {
-      usted: "¡Gracias! Isaac le responde personalmente {eta}.",
-      tu: "¡Gracias! Isaac te responde personalmente {eta}.",
+      usted: "¡Gracias! Le respondo personalmente {eta}.",
+      tu: "¡Gracias! Te respondo personalmente {eta}.",
     },
   },
   ask_state: {
-    en: "So I can give you the right times, which state do you live in?",
+    en: "Which state do you live in? That way I can find you the right times.",
     es: {
-      usted: "Para darle el horario correcto, ¿en qué estado vive?",
-      tu: "Para darte el horario correcto, ¿en qué estado vives?",
+      usted: "¿En qué estado vive? Así le doy el horario correcto.",
+      tu: "¿En qué estado vives? Así te doy el horario correcto.",
     },
   },
   out_of_license: {
-    en: "Thank you! Isaac isn't able to help with this in your state right now, so I'll close your request. Take care!",
+    en: "Thank you! Unfortunately I can't help with this in your state right now, so I'll close your request. Take care!",
     es: {
       usted:
-        "Gracias. Por ahora Isaac no puede ayudarle con esto en su estado, así que cierro su solicitud. ¡Que esté muy bien!",
-      tu: "Gracias. Por ahora Isaac no puede ayudarte con esto en tu estado, así que cierro tu solicitud. ¡Que estés muy bien!",
+        "Gracias. Por ahora no puedo ayudarle con esto en su estado, así que cierro su solicitud. ¡Que esté muy bien!",
+      tu: "Gracias. Por ahora no puedo ayudarte con esto en tu estado, así que cierro tu solicitud. ¡Que estés muy bien!",
     },
   },
   not_interested_close: {
@@ -231,10 +238,10 @@ const TEMPLATE_TEXTS: Record<TemplateId, TemplateText> = {
     },
   },
   media_received: {
-    en: "Thanks! Isaac will review what you sent and reply {eta}.",
+    en: "Thanks! I'll review what you sent and get back to you {eta}.",
     es: {
-      usted: "¡Gracias! Isaac revisará lo que nos envió y le responde {eta}.",
-      tu: "¡Gracias! Isaac revisará lo que nos enviaste y te responde {eta}.",
+      usted: "¡Gracias! Reviso lo que me envió y le respondo {eta}.",
+      tu: "¡Gracias! Reviso lo que me enviaste y te respondo {eta}.",
     },
   },
   self_booking_link: {
@@ -249,6 +256,14 @@ const TEMPLATE_TEXTS: Record<TemplateId, TemplateText> = {
     es: {
       usted: "Sin problema. ¿Qué día y hora le quedan mejor normalmente?",
       tu: "Sin problema. ¿Qué día y hora te quedan mejor normalmente?",
+    },
+  },
+  ai_question: {
+    en: "Good question! I use an AI assistant to help me answer texts quickly, but I'm the one who'll call you. When's a good time for a quick call?",
+    es: {
+      usted:
+        "¡Buena pregunta! Uso un asistente de IA que me ayuda a responder los mensajes rápido, pero quien le llama soy yo. ¿Cuándo le queda bien una llamada rápida?",
+      tu: "¡Buena pregunta! Uso un asistente de IA que me ayuda a responder los mensajes rápido, pero quien te llama soy yo. ¿Cuándo te queda bien una llamada rápida?",
     },
   },
 };
@@ -277,6 +292,7 @@ export const TEMPLATE_META: Record<TemplateId, TemplateMeta> = {
   media_received: { slots: 0, vars: ["eta"], greet: true, compliance: false },
   self_booking_link: { slots: 0, vars: ["link"], greet: false, compliance: false },
   ask_time_preference: { slots: 0, vars: [], greet: false, compliance: false },
+  ai_question: { slots: 0, vars: [], greet: true, compliance: false },
 };
 
 /** One-line purpose of each template, for the admin UI (Ajustes -> plantillas). */
@@ -288,8 +304,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<TemplateId, { en: string; es: string 
     es: "Isaac está libre: ofrece llamar ahora o a otra hora.",
   },
   price_redirect: {
-    en: "Answers a price question by steering to a 15-minute call, with two times.",
-    es: "Responde la pregunta de precio llevando a la llamada de 15 minutos, con dos horas.",
+    en: "Answers a price question by steering to a quick call (\"a couple of minutes\"), with two times.",
+    es: "Responde la pregunta de precio llevando a una llamada rápida (\"un par de minutos\"), con dos horas.",
   },
   info_redirect: {
     en: "Answers a request for information by steering to the call, with two times.",
@@ -313,8 +329,8 @@ export const TEMPLATE_DESCRIPTIONS: Record<TemplateId, { en: string; es: string 
     es: "Recuerda la llamada ya agendada y pregunta si le sigue quedando bien.",
   },
   call_now_checking: {
-    en: "\"Call me now\": says the assistant is checking whether Isaac is free.",
-    es: "\"Llámeme ya\": dice que está viendo si Isaac está libre.",
+    en: "\"Call me now\": says Isaac is checking whether he can call in the next few minutes.",
+    es: "\"Llámeme ya\": dice que Isaac está viendo si puede llamar en los próximos minutos.",
   },
   call_now_calling: {
     en: "Isaac tapped \"I'm calling\": says he is calling now and from which number.",
@@ -360,6 +376,10 @@ export const TEMPLATE_DESCRIPTIONS: Record<TemplateId, { en: string; es: string 
   ask_time_preference: {
     en: "Asks which day and time usually work best for the lead.",
     es: "Pregunta qué día y hora le quedan mejor normalmente.",
+  },
+  ai_question: {
+    en: "Honest answer when the lead sincerely asks if they're texting with a bot: an AI assistant helps with the texts; Isaac makes the call.",
+    es: "Respuesta honesta cuando el cliente pregunta en serio si le escribe un robot: un asistente de IA ayuda con los mensajes; la llamada la hace Isaac.",
   },
 };
 

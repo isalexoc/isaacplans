@@ -1061,6 +1061,18 @@ function textTests(): void {
     ["curly possessive", "Yes, I’m Isaac’s AI assistant. Reply ISAAC to talk to him.", EN, null],
     ["asistente de IA", "Sí, soy el asistente de IA de Isaac. Si prefiere hablar con él, escriba ISAAC.", ESU, null],
   ]);
+  const EN_VOICE = guardCtx("en", "usted", { agentVoice: true });
+  const ESU_VOICE = guardCtx("es", "usted", { agentVoice: true });
+  guardTable("Isaac's own voice (AI note off): first person is his words; a lie about being a person is still flagged", [
+    ["I'll call you", "Perfect, I'll call you tomorrow at 10:00 am.", EN_VOICE, null],
+    ["it's Isaac", "Hi Maria, it's Isaac. Can I call you today at 4:30 pm?", EN_VOICE, null],
+    ["le llamo", "Perfecto, le llamo mañana a las 10:00 de la mañana.", ESU_VOICE, null],
+    ["sign-off", "Talk soon! - Isaac", EN_VOICE, null],
+    ["real person", "Yes, I'm a real person.", EN_VOICE, "human_claim:real person"],
+    ["not a bot", "Don't worry, I'm not a bot.", EN_VOICE, "human_claim:not a bot"],
+    ["no soy un robot", "No soy un robot.", ESU_VOICE, "human_claim:no soy un robot"],
+    ["assistant voice stays strict", "Perfect, I'll call you tomorrow at 10:00 am.", EN, "human_claim:i'll call you"],
+  ]);
   guardTable("no promises, no 'free', no health talk", [
     ["free", "The call is free.", EN, "promise:free"],
     ["Isaac is free", "Isaac is free right now.", EN, null],
@@ -1103,7 +1115,7 @@ function textTests(): void {
   eq("autoFix keeps an English SMS in GSM-7", smsSegments(autoFixEnglishPunctuation("You’re all set — thanks…")).encoding, "GSM-7");
 
   section("templates: catalog, hashes, every variant");
-  eq("23 templates", TEMPLATE_IDS.length, 23);
+  eq("24 templates", TEMPLATE_IDS.length, 24);
   check(
     "isTemplateId rejects prototype keys and non-strings",
     isTemplateId("help") && !isTemplateId("__proto__") && !isTemplateId("constructor") && !isTemplateId(5) && !isTemplateId(null)
@@ -1115,7 +1127,7 @@ function textTests(): void {
     "hashes: 16 hex chars, stable, unique",
     hashes.every((h) => /^[0-9a-f]{16}$/.test(h)) && TEMPLATE_IDS.every((id, i) => templateHash(id) === hashes[i]) && new Set(hashes).size === hashes.length
   );
-  check("catalog: 23 entries × 3 variants with their hash", templateCatalog().length === 23 && templateCatalog().every((c) => c.variants.length === 3 && c.hash === templateHash(c.id)));
+  check("catalog: 24 entries × 3 variants with their hash", templateCatalog().length === 24 && templateCatalog().every((c) => c.variants.length === 3 && c.hash === templateHash(c.id)));
   const VARIANTS: Array<[Lang, Register]> = [
     ["en", "usted"],
     ["es", "usted"],
@@ -1168,18 +1180,30 @@ function textTests(): void {
   // Spanish with accents is UCS-2 (67 characters a part): the longest first messages are 6 parts.
   check("no double spaces; a first message (greeting + disclosure + STOP) is ≤ 6 SMS segments", problems.spaces.length === 0 && problems.segments.length === 0, problems);
   check(
-    "ES: a time that starts a sentence is capitalized; 'o' before 'hoy' becomes 'u'",
-    renderTemplate("price_redirect", "es", "usted", varsFor("es", "usted")).text.endsWith("¿Hoy a las 4:30 de la tarde o mañana a las 10:00 de la mañana?") &&
+    "ES: 'o' before 'hoy' becomes 'u'",
+    renderTemplate("price_redirect", "es", "usted", varsFor("es", "usted")).text.endsWith("¿Le queda bien hoy a las 4:30 de la tarde o mañana a las 10:00 de la mañana?") &&
       renderTemplate("offer_times", "es", "usted", { slotA: "hoy a las 11:00 de la mañana", slotB: "hoy a las 6:00 de la tarde" }).text ===
-        "¿Le puede llamar Isaac hoy a las 11:00 de la mañana u hoy a las 6:00 de la tarde?" &&
-      renderTemplate("info_redirect", "es", "tu", { slotA: "hoy a las 2:00", slotB: "hoy a las 7:30" }).text.endsWith("¿Hoy a las 2:00 u hoy a las 7:30?")
+        "¿Le puedo hacer una llamada rápida hoy a las 11:00 de la mañana u hoy a las 6:00 de la tarde?" &&
+      renderTemplate("info_redirect", "es", "tu", { slotA: "hoy a las 2:00", slotB: "hoy a las 7:30" }).text.endsWith("¿Te queda bien hoy a las 2:00 u hoy a las 7:30?")
   );
   check(
-    "EN: capital at a sentence start",
-    renderTemplate("price_redirect", "en", "usted", varsFor("en", "usted")).text.endsWith("call. Today at 4:30 pm or tomorrow at 10:00 am?")
+    "EN: price_redirect in Isaac's voice, a couple of minutes",
+    renderTemplate("price_redirect", "en", "usted", varsFor("en", "usted")).text.endsWith(
+      "I can explain it in a couple of minutes on a quick call. Does today at 4:30 pm or tomorrow at 10:00 am work?"
+    )
   );
+  const minutesSaid = TEMPLATE_IDS.flatMap((id) =>
+    VARIANTS.map(([lang, register]) => renderTemplate(id, lang, register, varsFor(lang, register)).text).filter((t) => /\b\d+[- ]?(?:minute|minuto)/i.test(t))
+  );
+  check("no template names a number of minutes (a call is always 'a couple of minutes')", minutesSaid.length === 0, minutesSaid);
+  const isaacWill = TEMPLATE_IDS.flatMap((id) =>
+    VARIANTS.map(([lang, register]) => renderTemplate(id, lang, register, varsFor(lang, register)).text).filter((t) =>
+      /\bIsaac (?:will|can|is|le|te|no|revisar)|\bwith Isaac|con Isaac|puede llamar Isaac|si Isaac/i.test(t)
+    )
+  );
+  check("templates speak as Isaac himself (no 'Isaac will…' / 'con Isaac' in the third person)", isaacWill.length === 0, isaacWill);
   eq("a blank value stays as {name} and is listed as missing (callers never send it)", renderTemplate("offer_times", "en", "usted", { slotA: "today at 4 pm", slotB: "  " }), {
-    text: "Can Isaac call you today at 4 pm or {slotB}?",
+    text: "Can I give you a quick call today at 4 pm or {slotB}?",
     missing: ["slotB"],
   });
   eq(
@@ -3847,16 +3871,17 @@ async function scenarioTests(): Promise<void> {
     ]);
     check("S1 lead.offeredSlots are NOT live before the send", lead.offeredSlots.length === 0 && lead.offeredAt === null, lead.offeredSlots);
     eq(
-      "S1 golden first message: greeting + AI disclosure + template ('u hoy') + STOP footer",
+      "S1 golden first message: greeting + template in Isaac's voice ('u hoy') + STOP footer, no AI note (AI_SETTER_DISCLOSE_AI off)",
       m.body,
-      "Hola Lucia, le responde el asistente de IA (inteligencia artificial) de Isaac Plans Insurance. ¿Le puede llamar Isaac hoy a las 11:30 de la mañana u hoy a la 1:30 de la tarde? Responda STOP para no recibir más mensajes."
+      "Hola Lucia, ¿le puedo hacer una llamada rápida hoy a las 11:30 de la mañana u hoy a la 1:30 de la tarde? Responda STOP para no recibir más mensajes."
     );
     check(
-      "S1 decision snapshot: consumer-initiated, fresh reply window, approval mode, disclosure + STOP, no message text",
+      "S1 decision snapshot: consumer-initiated, fresh reply window, approval mode, intro (no AI note) + STOP, no message text",
       m.decision?.consentBasis === "consumer_initiated" &&
         (m.decision?.replyWindow as { allowedNow: boolean; reason: string }).reason === "fresh_reply" &&
         m.decision?.mode === "approval" &&
-        m.decision?.includesDisclosure === true &&
+        m.decision?.introduced === true &&
+        m.decision?.includesDisclosure === false &&
         m.decision?.includesStop === true &&
         m.decision?.approvedTemplate === true &&
         !JSON.stringify(m.decision).includes("Quiero"),
@@ -3975,9 +4000,9 @@ async function scenarioTests(): Promise<void> {
         w.alerts("booked")[0]?.whenLabel.endsWith(" ET") === true
     );
     eq(
-      "S3 confirm_booking: no second disclosure, the date in the lead's zone, Isaac's number and vCard",
+      "S3 confirm_booking: no second intro, the date in the lead's zone, Isaac's number and vCard, in his voice",
       confirm.body,
-      "¡Listo! Isaac le llamará el martes 17 de nov. a las 11:30 de la mañana (su hora) desde el (540) 426-1804. Guarde su número: isaacplans.com/isaac-orraiz.vcf. ¿Necesita otro horario? Responda aquí."
+      "¡Listo! Le llamo el martes 17 de nov. a las 11:30 de la mañana (su hora) desde el (540) 426-1804. Guarde mi número: isaacplans.com/isaac-orraiz.vcf. ¿Necesita otro horario? Responda aquí."
     );
     const confirmSend = await w.sendPending();
     check("S3 the confirmation goes out (lead is booked = status at creation)", confirmSend[0]?.kind === "sent", confirmSend);
@@ -4115,7 +4140,7 @@ async function scenarioTests(): Promise<void> {
       lead.status === "active" &&
         lead.appointmentId === null &&
         w.writes("addNote").some((x) => String(x.input).includes("canceló")) &&
-        w.last().body?.includes(". Listo, cancelé su llamada con Isaac. Si quiere otro horario, responda aquí.") === true,
+        w.last().body?.includes("listo, cancelé nuestra llamada. Si quiere otro horario, responda aquí.") === true,
       { lead: lead.status, body: w.last().body }
     );
   }
@@ -4212,7 +4237,14 @@ async function scenarioTests(): Promise<void> {
     w.advance(49 * HOUR);
     w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
     const back = await w.incoming("¿Siguen ahí?");
-    check("S9 after 48 h the AI resumes, with the AI disclosure again", back.reason === "template_offer_times" && (await w.lead()).status === "active" && w.last().body?.includes("le responde el asistente de IA") === true, back);
+    check(
+      "S9 after 48 h the AI resumes, with a fresh intro (greeting + STOP) again",
+      back.reason === "template_offer_times" &&
+        (await w.lead()).status === "active" &&
+        w.last().body?.startsWith("Hola Lucia, ") === true &&
+        w.last().body?.endsWith("Responda STOP para no recibir más mensajes.") === true,
+      { back, body: w.last().body }
+    );
   }
   for (const [label, o] of [
     ["a workflow SMS", { source: "workflow" }],
@@ -4434,7 +4466,7 @@ async function scenarioTests(): Promise<void> {
         w.alerts("budget")[0]?.percent === 100 &&
         w.alerts("handoff")[0]?.reason === "other" &&
         m.templateId === "handoff_hold" &&
-        m.body?.includes("¡Gracias! Isaac le responde personalmente en breve.") === true &&
+        m.body?.includes("Hola Lucia, ¡gracias! Le respondo personalmente en breve.") === true &&
         w.writes("addNote").some((x) => String(x.input).includes("Presupuesto diario")) &&
         (await w.lead()).status === "handoff",
       { r, body: m?.body }
@@ -4517,7 +4549,7 @@ async function scenarioTests(): Promise<void> {
       "S19 Isaac free → call_now_checking, call_now card, timeout job (180 s), lead waiting",
       r.reason === "call_now_waiting" &&
         m.templateId === "call_now_checking" &&
-        m.body?.includes("Perfecto, déjeme ver si Isaac está libre ahora mismo.") === true &&
+        m.body?.includes("Hola Lucia, perfecto, déjeme ver si le puedo llamar en los próximos minutos.") === true &&
         w.alerts("call_now")[0]?.firstName === "Lucia" &&
         timeout?.delaySeconds === 180 &&
         timeout.requestedAt === lead.callNowRequestedAt?.toISOString() &&
@@ -4592,10 +4624,10 @@ async function scenarioTests(): Promise<void> {
     const r = await w.incoming("Tengo Medicare, ¿me pueden ayudar?");
     const m = w.last();
     check(
-      "S21 Medicare → handoff by code, hold message with the AI notice, note, alert",
+      "S21 Medicare → handoff by code, hold message (intro: greeting + STOP), note, alert",
       r.reason === "handoff_medicare" &&
         w.llm.sessions.length === 0 &&
-        m.body === "Hola Lucia, le responde el asistente de IA (inteligencia artificial) de Isaac Plans Insurance. ¡Gracias! Isaac le responde personalmente en breve. Responda STOP para no recibir más mensajes." &&
+        m.body === "Hola Lucia, ¡gracias! Le respondo personalmente en breve. Responda STOP para no recibir más mensajes." &&
         w.writes("addNote").some((x) => String(x.input).includes("(medicare)")) &&
         w.alerts("handoff")[0]?.reason === "medicare" &&
         (await w.lead()).pauseReason === "medicare",
@@ -4785,12 +4817,12 @@ async function scenarioTests(): Promise<void> {
     w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
     await w.incoming("Oye, ¿me puedes llamar mañana?");
     const body = w.last().body ?? "";
-    check("tú: the lead's tú is kept for the lead; disclosure, template and footer in tú", (await w.lead()).register === "tu" && body.startsWith("Hola Lucia, te responde") && body.includes("¿Te puede llamar Isaac") && body.endsWith("Responde STOP para no recibir más mensajes."), body);
+    check("tú: the lead's tú is kept for the lead; greeting, template and footer in tú", (await w.lead()).register === "tu" && body.startsWith("Hola Lucia, ¿te puedo hacer una llamada rápida") && !body.includes("asistente") && body.endsWith("Responde STOP para no recibir más mensajes."), body);
   }
   {
     const w = new World();
     const r = await w.incoming("", { attachments: ["audio"] });
-    check("media only → handoff media + media_received, no model", r.reason === "handoff_media" && w.last().templateId === "media_received" && w.last().body?.includes("¡Gracias! Isaac revisará lo que nos envió y le responde en breve.") === true && w.llm.sessions.length === 0, r);
+    check("media only → handoff media + media_received, no model", r.reason === "handoff_media" && w.last().templateId === "media_received" && w.last().body?.includes("Hola Lucia, ¡gracias! Reviso lo que me envió y le respondo en breve.") === true && w.llm.sessions.length === 0, r);
   }
   {
     const { w } = await worldWithSentOffer();
@@ -4820,7 +4852,7 @@ async function scenarioTests(): Promise<void> {
         j(w.writes("updateAppointment")[0]?.input) === j({ appointmentId: appt.id, startIso: offers[1].startIso, endIso: new Date(Date.parse(offers[1].startIso) + 30 * MIN).toISOString(), status: "confirmed" }) &&
         lead.appointmentAt?.getTime() === Date.parse(offers[1].startIso) &&
         w.alerts("booked")[0]?.whenLabel.endsWith("(cambio)") === true &&
-        w.last().body?.startsWith("¡Listo! Su llamada con Isaac quedó para") === true,
+        w.last().body?.startsWith("¡Listo! Ahora le llamo") === true,
       { r, input: w.writes("updateAppointment")[0]?.input }
     );
   }
@@ -4829,7 +4861,7 @@ async function scenarioTests(): Promise<void> {
     w.llm.script({ steps: [slots(), tpl("price_redirect", ["A", "B"])] });
     await w.incoming("¿Cuánto cuesta?");
     const body = w.last().body ?? "";
-    check("price question → price_redirect: no $ or amount, steers to the 15-minute call", !body.includes("$") && body.includes("llamada de 15 minutos") && !guardFreeText(body, guardCtx("es", "usted")).violations.some((v) => v.startsWith("money:")), body);
+    check("price question → price_redirect: no $ or amount, steers to a quick call ('un par de minutos')", !body.includes("$") && body.includes("un par de minutos") && !guardFreeText(body, guardCtx("es", "usted")).violations.some((v) => v.startsWith("money:")), body);
   }
   {
     const w = new World();
@@ -4884,6 +4916,40 @@ async function scenarioTests(): Promise<void> {
     await t.seedLead({ threadTurns: 40 });
     const rt = await t.incoming(ES_ASK);
     check("40 turns in one thread → handoff 'confused'", rt.reason === "handoff_confused" && t.llm.sessions.length === 0, rt);
+  }
+
+  section("voice: Isaac's own voice by default; the upfront AI note only with AI_SETTER_DISCLOSE_AI");
+  {
+    const w = new World();
+    w.llm.script({ steps: [tpl("ai_question")] });
+    await w.incoming("¿Estoy hablando con un robot?");
+    const m = w.last();
+    check(
+      "a lead who sincerely asks gets the honest ai_question answer, in Isaac's voice",
+      m.templateId === "ai_question" && m.body?.includes("Uso un asistente de IA que me ayuda a responder los mensajes rápido, pero quien le llama soy yo.") === true,
+      m.body
+    );
+    const system = w.llm.sessions[0].system;
+    check(
+      "default prompt: Isaac's first-person voice, never claims to be a person, a call is 'a couple of minutes'",
+      system.includes("Write as Isaac himself, in the first person") && system.includes("never deny using an AI assistant") && system.includes("a couple of minutes"),
+      system.slice(-900)
+    );
+  }
+  {
+    const w = new World({ env: { AI_SETTER_DISCLOSE_AI: "true" } });
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    await w.incoming(ES_ASK);
+    const m = w.last();
+    check(
+      "AI_SETTER_DISCLOSE_AI=true: the first message carries the AI note again, plus STOP",
+      m.body?.startsWith("Hola Lucia, le responde el asistente de IA (inteligencia artificial) de Isaac Plans Insurance.") === true &&
+        m.body?.endsWith("Responda STOP para no recibir más mensajes.") === true &&
+        m.decision?.includesDisclosure === true &&
+        m.decision?.introduced === true,
+      m.body
+    );
+    check("…and the prompt switches to the assistant voice", w.llm.sessions[0].system.includes("you are an AI assistant and never pretend otherwise"));
   }
 
   section("send.ts gates (re-checked right before the POST)");
@@ -5310,7 +5376,7 @@ async function runPersona(p: Persona, lang: Lang, apiKey: string): Promise<numbe
     const seg = smsSegments(m.body ?? "");
     console.log(`  message   ${m.status} · ${m.kind === "template" ? `template ${m.templateId}` : `free text (${m.intent})`} · ${m.channel}${m.notBefore ? ` · held until ${m.notBefore.toISOString()}` : ""}`);
     console.log(`            ${indent(m.body ?? "(no body)")}`);
-    const g = guardFreeText(m.body ?? "", guardCtx(lang, lead.register ?? "usted", { firstName: lead.firstName, offeredSlotLabels: offerLabels, threadText: texts.join("\n"), allowedLinks: allowedLinks(w.ports, lead.product, lang), maxSmsSegments: 4 }));
+    const g = guardFreeText(m.body ?? "", guardCtx(lang, lead.register ?? "usted", { firstName: lead.firstName, offeredSlotLabels: offerLabels, threadText: texts.join("\n"), allowedLinks: allowedLinks(w.ports, lead.product, lang), maxSmsSegments: 4, agentVoice: !w.ports.config.discloseAi }));
     console.log(`  guard     ${seg.segments} segment(s) ${seg.encoding}${m.guardFlags.length ? ` · flags ${m.guardFlags.join(", ")}` : ""}${g.violations.length ? ` · would flag (informative): ${g.violations.join(", ")}` : " · clean"}`);
   }
   const usage = recorder.sessions.map((s) => s.results.at(-1)?.usage).filter((u): u is LlmUsage => Boolean(u));

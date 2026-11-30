@@ -28,12 +28,35 @@ import type {
 
 export const DISCLOSURE_TTL_MS = 7 * 86_400_000;
 
-/** The AI notice goes in the first AI message on a channel, after 7 days of silence, and after a resume. */
+/**
+ * The "intro" message: the first AI message on a channel, the first after 7 quiet days, and the
+ * first after a resume. (`disclosedChannels` records when the last intro went out per channel.)
+ */
 export function needsDisclosure(lead: LeadRecord, channel: Channel, now: Date): boolean {
   const last = lead.disclosedChannels[channel];
   if (!last) return true;
   const t = Date.parse(last);
   return !Number.isFinite(t) || now.getTime() - t > DISCLOSURE_TTL_MS;
+}
+
+/** What the code adds around an intro message. */
+export type IntroParts = {
+  /** This is an intro message: greeting + STOP line, and `disclosedChannels` is updated once it's out. */
+  intro: boolean;
+  /** The upfront AI note (only with AI_SETTER_DISCLOSE_AI). */
+  aiNote: boolean;
+  /** "Reply STOP to opt out" (carrier rule for a program's first text; AI_SETTER_APPEND_STOP). */
+  stop: boolean;
+};
+
+export function introParts(
+  lead: LeadRecord,
+  channel: Channel,
+  now: Date,
+  config: { discloseAi: boolean; appendStopFooter: boolean }
+): IntroParts {
+  const intro = needsDisclosure(lead, channel, now);
+  return { intro, aiNote: intro && config.discloseAi, stop: intro && config.appendStopFooter };
 }
 
 export function composeText(
@@ -43,7 +66,10 @@ export function composeText(
     register: Register;
     firstName: string | null;
     brand: string;
+    /** The upfront AI note (carries its own greeting). */
     includeDisclosure: boolean;
+    /** "Hi María," on an intro message without the AI note. */
+    includeGreeting?: boolean;
     includeStop: boolean;
   }
 ): string {
@@ -53,10 +79,29 @@ export function composeText(
     firstName: opts.firstName,
     brand: opts.brand,
     includeDisclosure: opts.includeDisclosure,
-    includeGreeting: false,
+    includeGreeting: opts.includeGreeting ?? false,
     includeStop: opts.includeStop,
   });
   return opts.lang === "en" ? autoFixEnglishPunctuation(text) : text;
+}
+
+/** composeText for an intro (or not): the greeting, AI note and STOP line from `introParts`. */
+export function composeWithIntro(
+  body: string,
+  parts: IntroParts,
+  opts: { lang: Lang; register: Register; firstName: string | null; brand: string }
+): string {
+  return composeText(body, {
+    ...opts,
+    includeDisclosure: parts.aiNote,
+    includeGreeting: parts.intro && !parts.aiNote,
+    includeStop: parts.stop,
+  });
+}
+
+/** The decision fields that record what the code added (read by send.ts and the edit path). */
+export function introDecision(parts: IntroParts): Record<string, boolean> {
+  return { introduced: parts.intro, includesDisclosure: parts.aiNote, includesStop: parts.stop };
 }
 
 export type OutboundRequest = {

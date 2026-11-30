@@ -196,6 +196,12 @@ gives prices, product details or advice.
   `callback_query` buttons, a reconcile block, one `create-contact` line (tags new web leads, off by default),
   `scripts/test-ai-setter.ts` and `scripts/ai-setter-try.ts`, `@anthropic-ai/sdk` pinned. Setup, env, workflows, tests
   and the written do-not-contact policy: `AI_SETTER_SETUP.md`.
+- **Isaac's own voice (2026-11-30, branch `feature/ai-setter-voice`).** Every template rewritten in Isaac's first person
+  ("Can I give you a quick call…", "Le llamo…"); a call is always "a couple of minutes" / "un par de minutos". No upfront
+  AI note by default (`AI_SETTER_DISCLOSE_AI=false`, Isaac's decision): the first message is greeting + text + STOP line.
+  The AI's drafts speak as Isaac too and always wait for his approval. Kept: the AI never claims to be a person, and a
+  lead who sincerely asks gets the honest `ai_question` template (new). Guard: in his voice only lies about being a
+  person are flagged. Flagged to Isaac: Colorado's AI law may expect an upfront note for Colorado leads.
 - **Second review round (2026-11-17), all applied:** a poke during a running turn sets `poke_pending` (new column in
   `0045`) and that turn re-arms when it finishes, so a mid-turn STOP or Isaac's reply is never lost; opt-outs are checked
   by code on every turn reason and every text channel; the ambiguous-opt-out freeze is enforced (yes → opt-out, clear no →
