@@ -2,6 +2,50 @@
 
 ## Status
 
+In progress: **Legal Shield ad spend: what Ysmael owes for his Meta campaign** (branch
+`feature/legal-shield-ad-spend`, migration `0049_ad_spend`, worked in the `isaacplans-ls-ads` worktree because the
+main folder holds the paused newsletter fix). Isaac's ask (2026-12-01): he turned the Legal Shield Meta campaign
+("11-23-26 | Legal Shield | Video Call | 11 states") back on with HIS card at 11:21 AM; from then on Ysmael pays him
+back. Ysmael must see at any time what was spent and what he owes, pay whenever he wants (advances too), and Isaac
+approves each payment.
+- **Page:** `/es/legal-shield/intake/anuncios` ("Gastos de anuncios"), for the `legal_shield` role and the admin;
+  under the intake path, so it is private (no trackers), signed-in and in Ysmael's Red de Apoyo chrome.
+- **Spend:** Meta Marketing API insights (read-only system-user token `META_ADS_READ_TOKEN`, `ads_read`), one row per
+  campaign per day (ad-account time zone), stored in Neon. Only campaigns Isaac marks as billable count, each from
+  its "cobrar desde" day (Dec 1, 2026 for the current one) and optionally until a last day. Synced when the page is
+  opened (at most every 10 minutes) and daily in `queue-reconcile`; each sync re-reads the last 35 days so Meta's
+  later corrections land.
+- **Ledger:** balance = billable spend + confirmed adjustments − confirmed payments; below zero = credit. Ysmael
+  reports a payment (amount, date, method, reference) → pending; Isaac confirms (may correct the amount) or rejects
+  with a reason; Ysmael can cancel his own pending one. Isaac can also record a payment received, add an adjustment
+  (charge or credit, e.g. Meta tax), and void a confirmed entry with a reason. Nothing is ever deleted.
+- **Notices:** a reported payment → Telegram to Isaac (email to the site inbox if Telegram can't send); confirm,
+  reject, a payment or adjustment Isaac adds, a void → email to Ysmael with the new balance.
+- **Statements:** monthly (opening, spend, adjustments, payments, closing), each month's line items with a running
+  balance, printable.
+- **Built:** `lib/ad-spend/` (core.ts pure money/days/ledger/sync window/validation/Meta parsing; accounts; meta.ts
+  read-only Graph client; store; sync; view; notice-text + notify; route-guard; api-client),
+  `app/api/ad-spend/[account]/{,sync,entries,entries/[id],campaigns,campaigns/[id]}`, `components/ad-spend/`, page
+  `/legal-shield/intake/anuncios`, the balance card on Ysmael's dashboard (`IntakeDashboard topSlot`), cards on
+  `/es/admin` (both sections), the daily block in queue-reconcile, `pnpm test:ad-spend`, `pnpm ad-spend:check`.
+- **Independent review** (no high findings; authorization, ledger sums, double-confirm and the Meta calls held).
+  Fixed all 8: a long Meta outage is now read from the day after the last read (never skipped); "100,50" is a
+  decimal comma (was $10,050); a running sync can't undo a moved first day (conditional progress update) and a
+  never-read campaign syncs at once; the JSON-only check compares the exact media type; the statement runs to an
+  entry dated tomorrow; Telegram's "si lo confirma" is for that payment alone; a void keeps the confirmation's record
+  (own voided_by/at/note columns); a finished sync reloads the month on screen.
+- **Verified:** tsc; `test:ad-spend` 99, `test:staff-access` 153, `test:lead-guard` 153, `test:crankwheel` 53; the SQL
+  of the conditional confirm, the batched upsert and the window cleanup (Drizzle `toSQL`, nothing executed); headless
+  Chrome on the page with the API mocked from real-ledger fixtures (two months): as Ysmael (16: auto-sync when stale,
+  balance/stats/pending, statement, December's confirmed/voided/rejected/adjustment lines, report a payment with the
+  exact JSON, cancel his own, no Isaac controls), as Isaac (19: confirm with a corrected amount, reject needs a reason,
+  adjustment, void with reason, Meta campaign picker, forced refresh) and at 390 px (16).
+- **Live (2026-12-01):** `0049_ad_spend` applied to Neon (4 tables, indexes, void columns, verified read-only). Isaac
+  made the system-user token (`ads_read`, Employee, View performance on the ad account; the app needed a role on the
+  system user first) → `META_ADS_READ_TOKEN` in Vercel + .env. `pnpm ad-spend:check`: Graph v24.0 works; ad account
+  act_1138561251673280, America/New_York, USD; Legal Shield campaign `120250979562680232` (ACTIVE) spent $2.71 on
+  Dec 1. Left: merge/deploy, then add that campaign on the page with cobrar desde 2026-12-01.
+
 Built: **Ysmael's client list on the Legal Shield dashboard** (branch `feature/legal-shield-contact-list`, no
 migration). Ysmael's ask (2026-11-25): a list of the contacts that already came in through Legal Shield, 20 a page,
 to start a registro from any without searching.

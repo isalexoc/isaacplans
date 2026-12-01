@@ -35,6 +35,7 @@ import {
   PieChart,
   Bot,
   Scale,
+  Wallet,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -191,6 +192,9 @@ const INTAKE_TOOLS: ToolCard[] = [
   },
 ];
 
+/** Ysmael's ad-spend account: what his Meta campaign cost on Isaac's card and what he paid back. */
+const LEGAL_SHIELD_AD_SPEND = "/es/legal-shield/intake/anuncios";
+
 /** Isaac's dad's LegalShield sales (the only section the legal_shield role sees). */
 const LEGAL_SHIELD_TOOLS: ToolCard[] = [
   {
@@ -199,6 +203,13 @@ const LEGAL_SHIELD_TOOLS: ToolCard[] = [
       "Ysmael's LegalShield clients: start an application, present the plan over CrankWheel, review what came back.",
     href: LEGAL_SHIELD_HOME,
     icon: Scale,
+  },
+  {
+    title: "Legal Shield ad spend",
+    description:
+      "What Ysmael's Meta campaign costs on your card, what he paid back and what he owes. Confirm his payments here.",
+    href: LEGAL_SHIELD_AD_SPEND,
+    icon: Wallet,
   },
 ];
 
@@ -210,6 +221,13 @@ const LEGAL_SHIELD_TOOLS_ES: ToolCard[] = [
       "Cree la solicitud de un cliente, preséntele el plan por CrankWheel y revise lo que envió.",
     href: LEGAL_SHIELD_HOME,
     icon: Scale,
+    cta: "Abrir →",
+  },
+  {
+    title: "Gastos de anuncios",
+    description: "Lo gastado en sus anuncios de Meta, lo que ha pagado y lo que debe. Registre aquí sus pagos.",
+    href: LEGAL_SHIELD_AD_SPEND,
+    icon: Wallet,
     cta: "Abrir →",
   },
 ];

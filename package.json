@@ -49,6 +49,8 @@
     "test:quote-prefill": "tsx scripts/test-quote-prefill.ts",
     "test:lead-guard": "tsx scripts/test-lead-guard.ts",
     "test:staff-access": "tsx scripts/test-staff-access.ts",
+    "test:ad-spend": "tsx scripts/test-ad-spend.ts",
+    "ad-spend:check": "tsx --conditions=react-server scripts/ad-spend-check.ts",
     "ai-setter:try": "tsx --conditions=react-server scripts/ai-setter-try.ts"
   },
   "dependencies": {

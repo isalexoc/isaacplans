@@ -538,6 +538,11 @@ export const routing = defineRouting({
       en: "/legal-shield/intake",
       es: "/legal-shield/intake",
     },
+    // What the associate owes Isaac for his Meta ads. A static segment: it wins over [token].
+    "/legal-shield/intake/anuncios": {
+      en: "/legal-shield/intake/anuncios",
+      es: "/legal-shield/intake/anuncios",
+    },
     "/legal-shield/intake/[token]": {
       en: "/legal-shield/intake/[token]",
       es: "/legal-shield/intake/[token]",

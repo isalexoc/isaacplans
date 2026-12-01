@@ -22,6 +22,8 @@ import { reconcileAcaConfirmations } from "@/lib/aca-confirmation/finalize";
 import { reconcileAiSetter } from "@/lib/ai-setter/process";
 import { sendHeldLeadsDigest } from "@/lib/lead-guard/notify";
 import { purgeLeadGuardData } from "@/lib/lead-guard/store";
+import { AD_SPEND_ACCOUNTS } from "@/lib/ad-spend/accounts";
+import { syncAdSpend } from "@/lib/ad-spend/sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -223,8 +225,16 @@ export async function GET(req: NextRequest) {
     console.error("[AI_SETTER] Reconcile failed", err instanceof Error ? err.name : "unknown");
   }
 
+  // ── Ad spend: read each billable account's Meta spend once a day (read-only on Meta), so the
+  //    advertiser's statement fills in even on days nobody opens the page. Never throws. ──
+  const adSpend: Record<string, string> = {};
+  for (const key of Object.keys(AD_SPEND_ACCOUNTS)) {
+    adSpend[key] = (await syncAdSpend(key, { force: true })).status;
+  }
+
   return NextResponse.json({
     ok: true,
+    adSpend,
     kixieProcessed,
     socialDue: duePosts.length,
     socialPublished,
