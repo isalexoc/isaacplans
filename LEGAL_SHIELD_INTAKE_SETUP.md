@@ -132,6 +132,57 @@ the first time.
 - A test in a preview deployment: you make a CrankWheel link for one of your clients and he makes
   one for his. Both links must stay live, and each client must land on the right person's screen.
 
+## Ad spend: what he owes you for his Meta ads
+
+His Legal Shield campaign runs on **your** card since Dec 1, 2026 (11:21 AM). **Gastos de anuncios**,
+at https://www.isaacplans.com/es/legal-shield/intake/anuncios (also a card on `/es/admin` and on his
+dashboard), shows both of you, at any time:
+
+- **Saldo actual:** what he owes (or his credit, if he paid ahead), with what was spent today, this
+  month and in total, and what he has paid.
+- **Estado de cuenta:** one line per month (opening, spend, adjustments, payments, closing) and each
+  month's line items with a running balance. "Imprimir" prints it as a bill.
+
+How it counts:
+
+- **Spend** is Meta's own "amount spent" per day, read-only, only for the campaigns you mark as
+  billable, each from its "cobrar desde" day. It updates when the page is opened (at most every 10
+  minutes) and once a day by itself; each update re-reads the last 35 days, because Meta corrects
+  recent spend.
+- **Balance** = spend + adjustments − confirmed payments. Below zero is a credit: he can pay ahead.
+- **Payments:** he taps **Registrar un pago** (amount, date, Zelle/transfer/cash/check/other,
+  reference). It waits as "por confirmar" and **you get a Telegram line**. On the page you
+  **Confirmar** (you can correct the amount, if a different amount arrived) or **Rechazar** with a
+  reason; he gets an email either way, with his new balance. He can cancel his own until you decide.
+- **Yours only:** record a payment you received directly (it counts at once), add an **ajuste**
+  (a charge such as a Meta tax on your invoice, or a credit), **Anular** a confirmed line with a
+  reason (it stays visible, crossed out), and choose which campaigns count.
+
+### Setup (you, once)
+
+1. **Migration:** `pnpm db:migrate 0049` (four new tables; safe before or after the deploy, the page
+   just can't load until it runs).
+2. **A read-only Meta token:**
+   - Meta Business Settings → **Users → System users → Add**: name it "Isaac Plans – reportes", role
+     Employee.
+   - Select it → **Assign assets → Ad accounts →** your ad account → only **View performance**.
+   - **Generate new token** → your app → expiration **Never** → permission **`ads_read`** only →
+     Generate, and copy it.
+   - If `ads_read` isn't offered, add the **Marketing API** product to that app (App Dashboard → Add
+     product), then generate again.
+3. **Vercel:** `META_ADS_READ_TOKEN` = that token (Production and Preview, **Sensitive**), then
+   redeploy. Optional: `META_AD_ACCOUNT_ID` (`act_…`) if the token sees more than one ad account;
+   `META_GRAPH_API_VERSION` if Meta retires the default (`v24.0`).
+4. **Check it** (read-only, writes nothing): put the token in `.env` too and run
+   `pnpm ad-spend:check` (lists the ad account and its campaigns with their IDs), then
+   `pnpm ad-spend:check <campaignId> 2026-12-01` (that campaign's spend per day).
+5. **Pick the campaign:** open the page as admin → **Agregar una campaña → Buscar campañas en Meta**
+   → "11-23-26 | Legal Shield | Video Call | 11 states", **Cobrar desde** `2026-12-01` → Agregar. The
+   first sync reads everything since then.
+
+When you start a new Legal Shield campaign, add it the same way; when one stops counting, give it a
+last day ("Cambiar fechas"). Nothing needs a deploy.
+
 ## What reaches your CRM
 
 - **Contacts:** matched only by exact email or phone. Every client he works (new, matched or
@@ -168,6 +219,8 @@ the first time.
 pnpm test:staff-access     # roles, routes, CRM scoping, prices, the owner email, no insurance words
 pnpm test:crankwheel       # one CrankWheel account per agent, no fallback to yours
 pnpm test:intake-autosave
+pnpm test:ad-spend         # the balance math, statements, Meta parsing, who may confirm what
+pnpm ad-spend:check        # read-only: is the Meta token working, which campaigns it sees
 ```
 
 ## When something's off
@@ -179,3 +232,6 @@ pnpm test:intake-autosave
 | "CrankWheel todavía no está configurado…" | `CRANKWHEEL_PRESENTERS` is missing, isn't valid JSON, or has the wrong `userId`; or no redeploy since the change. |
 | The client waits in a share nobody is presenting | His extension is signed in to a different CrankWheel account than the `email` in the variable. |
 | No email after a client finishes | SMTP settings, or his spam folder. Vercel logs say `owner notice sent` / `owner notice failed`. He gets no email when he submits the form himself. |
+| "Gastos de anuncios" shows a Meta error | The message says which: token expired or revoked (#190: generate a new one), missing `ads_read` or ad account not assigned (#200), retired API version (#2635: set `META_GRAPH_API_VERSION`). The page keeps the last numbers it had. |
+| "Gastos de anuncios" won't load at all | `pnpm db:migrate 0049` hasn't run yet. |
+| No Telegram when he reports a payment | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_ADMIN_CHAT_ID`, as for Lead Guard. Without them the notice goes to the site inbox (`EMAIL_USER_INFO`). |

@@ -108,6 +108,10 @@ const isProtectedRoute = createRouteMatcher([
   '/legal-shield/intake/:token/presentation',
   '/en/legal-shield/intake/:token/presentation',
   '/es/legal-shield/intake/:token/presentation',
+  // What the associate owes Isaac for his Meta ads (balance, payments): signed-in only.
+  '/legal-shield/intake/anuncios',
+  '/en/legal-shield/intake/anuncios',
+  '/es/legal-shield/intake/anuncios',
 ]);
 // NOTE: /partner and /socio are deliberately NOT protected. The page is the partner portal: it
 // renders a public marketing landing with a sign-in button when signed out, and the dashboard
@@ -188,6 +192,7 @@ export default clerkMiddleware(async (auth, req) => {
     req.nextUrl.pathname.startsWith('/api/iul-intake') ||
     req.nextUrl.pathname.startsWith('/api/aca-intake') ||
     req.nextUrl.pathname.startsWith('/api/fe-intake') ||
+    req.nextUrl.pathname.startsWith('/api/ad-spend') ||
     req.nextUrl.pathname.startsWith('/api/intake') ||
     req.nextUrl.pathname.startsWith('/api/crankwheel') ||
     req.nextUrl.pathname.startsWith('/api/newsletter')
@@ -356,6 +361,7 @@ export const config = {
     "/api/aca-intake/:path*",
     "/api/fe-intake/:path*",
     "/api/intake/:path*",
+    "/api/ad-spend/:path*",
     // Only the admin-facing meeting routes need Clerk context. The CrankWheel callback at
     // /api/crankwheel/hook/* is deliberately left out: it is an unauthenticated GET from
     // CrankWheel's servers, and its unguessable path secret is what authorizes it.

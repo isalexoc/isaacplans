@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useLocale } from "next-intl";
 import { Link, useRouter } from "@/i18n/navigation";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,14 @@ const STATUS_VARIANT: Record<IntakeStatus, "secondary" | "default" | "outline"> 
   completed: "default",
 };
 
-export default function IntakeDashboard({ lob }: { lob: string }) {
+export default function IntakeDashboard({
+  lob,
+  topSlot,
+}: {
+  lob: string;
+  /** Rendered under the subtitle: a line's own extra (Legal Shield: the ad-spend balance card). */
+  topSlot?: ReactNode;
+}) {
   const config = requireIntakeConfig(lob);
   const intakeRoute = intakeRouteOf(config);
   const locale = pickLocale(useLocale());
@@ -269,6 +276,8 @@ export default function IntakeDashboard({ lob }: { lob: string }) {
           {tr(UI.dashboardTitle, locale)}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{tr(UI.dashboardSubtitle, locale)}</p>
+
+        {topSlot}
 
         {/* Find or add a client */}
         <div className="mt-6 rounded-lg border bg-white p-5 shadow-sm dark:bg-gray-950">

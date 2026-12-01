@@ -1618,3 +1618,78 @@ export const leadGuardEvents = pgTable("lead_guard_events", {
   surfaceIdx: index("lead_guard_events_surface_idx").on(t.surface, t.verdict, t.createdAt),
   createdIdx: index("lead_guard_events_created_idx").on(t.createdAt),
 }));
+
+/* ─── Ad spend an advertiser pays Isaac back for (Legal Shield: Ysmael) ─────────────────────────
+ * Isaac runs the advertiser's Meta campaign on his own card; these four tables say what was spent
+ * and what was paid. Balance = billable spend + confirmed adjustments − confirmed payments
+ * (lib/ad-spend/core.ts). Amounts are integer cents; days are the ad account's time zone.
+ */
+
+/** The Meta campaigns that count, each from its "cobrar desde" day. Isaac picks them on the page. */
+export const adSpendCampaigns = pgTable("ad_spend_campaigns", {
+  id: text("id").primaryKey(), // nanoid
+  account: text("account").notNull(), // "legal-shield" (lib/ad-spend/accounts.ts)
+  metaCampaignId: text("meta_campaign_id").notNull(),
+  name: text("name").notNull(), // Meta's name when it was added
+  billableFrom: date("billable_from", { mode: "string" }).notNull(),
+  billableUntil: date("billable_until", { mode: "string" }),
+  /** Last day read from Meta; null until the first sync, which then reads from billableFrom. */
+  syncedThrough: date("synced_through", { mode: "string" }),
+  createdBy: text("created_by").notNull(), // Clerk id
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  accountCampaignUnique: uniqueIndex("ad_spend_campaigns_account_campaign_idx").on(t.account, t.metaCampaignId),
+}));
+
+/** Meta's "amount spent" for one campaign on one day. Re-read for 35 days, then settled. */
+export const adSpendDays = pgTable("ad_spend_days", {
+  account: text("account").notNull(),
+  metaCampaignId: text("meta_campaign_id").notNull(),
+  day: date("day", { mode: "string" }).notNull(),
+  spendCents: integer("spend_cents").notNull(),
+  currency: text("currency").notNull().default("USD"),
+  syncedAt: timestamp("synced_at").defaultNow().notNull(),
+}, (t) => ({
+  dayUnique: uniqueIndex("ad_spend_days_unique_idx").on(t.account, t.metaCampaignId, t.day),
+}));
+
+/** Payments and adjustments. Never deleted: a status change (with who and when) is the history. */
+export const adSpendEntries = pgTable("ad_spend_entries", {
+  id: text("id").primaryKey(), // nanoid
+  account: text("account").notNull(),
+  kind: text("kind").notNull(), // payment | adjustment
+  /** Payment: > 0. Adjustment: signed (+ charge, − credit). */
+  amountCents: integer("amount_cents").notNull(),
+  /** A payment as reported, when Isaac confirmed a different amount. */
+  reportedCents: integer("reported_cents"),
+  occurredOn: date("occurred_on", { mode: "string" }).notNull(),
+  method: text("method"), // zelle | transfer | cash | check | other
+  reference: text("reference"),
+  note: text("note"),
+  status: text("status").notNull(), // pending | confirmed | rejected | cancelled | void
+  createdBy: text("created_by").notNull(), // Clerk id
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  reviewedBy: text("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewNote: text("review_note"),
+  /** A void keeps the confirmation's record above and adds its own. */
+  voidedBy: text("voided_by"),
+  voidedAt: timestamp("voided_at"),
+  voidNote: text("void_note"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  accountIdx: index("ad_spend_entries_account_idx").on(t.account, t.status, t.occurredOn),
+}));
+
+/** One row per account: the ad account Meta answered with, and how the last sync went. */
+export const adSpendSync = pgTable("ad_spend_sync", {
+  account: text("account").primaryKey(),
+  adAccountId: text("ad_account_id"),
+  adAccountName: text("ad_account_name"),
+  timezone: text("timezone"),
+  currency: text("currency"),
+  lastAttemptAt: timestamp("last_attempt_at"),
+  lastSuccessAt: timestamp("last_success_at"),
+  lastError: text("last_error"),
+});
