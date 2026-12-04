@@ -69,6 +69,8 @@ export type ThreadMessage = {
   dateAdded: Date;
   /** delivered | failed | pending | read | sent | undelivered | opt_out | … */
   status: string | null;
+  /** Calls only: length in seconds (null when unknown) and GHL's call status ("no-answer", "completed"…). */
+  call?: { durationSeconds: number | null; status: string | null };
 };
 
 export type DndStatus = "active" | "inactive" | "permanent";

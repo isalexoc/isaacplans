@@ -240,6 +240,11 @@ gives prices, product details or advice.
   `callback_query` buttons, a reconcile block, one `create-contact` line (tags new web leads, off by default),
   `scripts/test-ai-setter.ts` and `scripts/ai-setter-try.ts`, `@anthropic-ai/sdk` pinned. Setup, env, workflows, tests
   and the written do-not-contact policy: `AI_SETTER_SETUP.md`.
+- **New callers get one text (2026-12-03, branch `feature/ai-setter-new-callers`).** GHL "AI Setter – Contacto nuevo"
+  (Contact Created → webhook `contact_created`) → QStash job `new_caller` 4 min later (up to 3 looks): a brand-new
+  contact whose first activity is an inbound call that was missed / under 60 s, with no follow-up yet, no texts and no
+  AI message, gets one bilingual `new_caller` template (Isaac's voice; waits for his OK until automatic; reply window
+  applies). Code only, no Claude. `ThreadMessage.call` now carries GHL's call length/status.
 - **Review mode + enroll everyone (2026-12-03, branch `feature/ai-setter-review-and-enroll`).** Approving a template now
   means "the wording is right": every message still waits for Isaac (Telegram card with the text + [Enviar], or edit and
   send in the Bandeja) until he switches that template to **Envío automático** in Ajustes (`ai_setter_auto_templates`;
