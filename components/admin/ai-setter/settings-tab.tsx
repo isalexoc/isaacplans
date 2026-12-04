@@ -116,12 +116,12 @@ export function SettingsTab({ overview, preview, busyKey, run }: SettingsTabProp
   if (!overview.data) {
     return overview.error ? <ErrorRow error={overview.error} onRetry={() => void overview.reload()} /> : <LoadingRow />;
   }
-  const { settings, templates, config, stats } = overview.data;
+  const { settings, templates, freeTextReview, config, stats } = overview.data;
   return (
     <div className="space-y-4">
       {overview.error && <ErrorRow error={overview.error} onRetry={() => void overview.reload()} />}
       <ConfigCard config={config} failedClosed={settings.failedClosed} />
-      <TemplatesPanel templates={templates} busyKey={busyKey} run={run} />
+      <TemplatesPanel templates={templates} freeTextReview={freeTextReview} busyKey={busyKey} run={run} />
       <ScheduleEditor
         key={scheduleKey(settings.schedule)}
         schedule={settings.schedule}

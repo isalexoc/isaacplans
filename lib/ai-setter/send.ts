@@ -20,8 +20,8 @@ import { localCalendarDateKey } from "@/lib/timezone";
 
 import { latestHumanOutbound, newestInbound } from "./classify";
 import { channelWindow, replyWindowDecision, resolveLeadZones } from "./compliance";
-import { AI_SETTER_TAG, EXCLUSION_TAGS } from "./config";
-import { templateHash, isTemplateId } from "./templates";
+import { isAiManagedContact } from "./config";
+import { isAutoSendTemplate, isTemplateId, templateHash } from "./templates";
 import { toE164Nanp } from "./text-utils";
 import type { AiSetterPorts, ContactSnapshot, DndChannel, LeadRecord, MessageRecord, OfferedSlot } from "./types";
 
@@ -75,13 +75,8 @@ function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
 }
 
-function hasTag(contact: ContactSnapshot, tag: string): boolean {
-  const t = tag.toLowerCase();
-  return contact.tags.some((x) => x.trim().toLowerCase() === t);
-}
-
-function isAiManaged(contact: ContactSnapshot): boolean {
-  return hasTag(contact, AI_SETTER_TAG) && !EXCLUSION_TAGS.some((t) => hasTag(contact, t));
+function isAiManaged(contact: ContactSnapshot, enrollAll: boolean): boolean {
+  return isAiManagedContact(contact.tags, enrollAll);
 }
 
 async function markStale(ports: AiSetterPorts, msg: MessageRecord, reason: string): Promise<SendResult> {
@@ -217,7 +212,7 @@ async function sendApproved(msg: MessageRecord, ports: AiSetterPorts): Promise<S
     return markStale(ports, msg, `contact_${contactRes.status}`);
   }
   const contact = contactRes.value;
-  if (!isAiManaged(contact)) return markStale(ports, msg, "not_ai_managed");
+  if (!isAiManaged(contact, config.enrollAll)) return markStale(ports, msg, "not_ai_managed");
   const e164 = toE164Nanp(contact.phone);
   // The reply goes only to the number the turn read (the contact's phone may have been changed).
   const toE164 = typeof d.toE164 === "string" ? d.toE164 : null;
@@ -277,10 +272,10 @@ async function sendApproved(msg: MessageRecord, ports: AiSetterPorts): Promise<S
     if (offered.some((s) => Date.parse(s.startIso) < now.getTime() + MIN_OFFER_NOTICE_MS)) {
       return staleAndRegenerate(ports, msg, lead, "offer_too_soon");
     }
-    // Template still approved with the same wording?
+    // Sent without Isaac's OK: is the template still approved, automatic, and the same wording?
     if (msg.kind === "template" && msg.templateId && isTemplateId(msg.templateId) && !msg.approvedBy) {
       const hash = templateHash(msg.templateId);
-      if (settings.approvedTemplates[msg.templateId] !== hash || msg.templateHash !== hash) {
+      if (!isAutoSendTemplate(settings, msg.templateId) || msg.templateHash !== hash) {
         await store.transitionMessage(msg.id, ["approved"], "draft", {
           expiresAt: new Date(now.getTime() + config.draftTtlHours * 3_600_000),
         });

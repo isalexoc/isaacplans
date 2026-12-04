@@ -53,13 +53,13 @@ export function InboxActions({ item, edit, expired, busyKey, run, onUndo, onRege
     <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
       {can.approve && !edit.edited && (
         <Button type="button" className={ACTION_BUTTON_CLASS} disabled={disabled || expired || !item.body?.trim()} onClick={approve}>
-          <BusyIcon busy={busyKey === keyOf("approve")} icon={<Check />} /> Aprobar
+          <BusyIcon busy={busyKey === keyOf("approve")} icon={<Check />} /> Aprobar y enviar
         </Button>
       )}
       {can.approve && edit.edited && (
         <>
           <Button type="button" className={ACTION_BUTTON_CLASS} disabled={disabled || expired || !edit.valid} onClick={saveAndApprove}>
-            <BusyIcon busy={busyKey === keyOf("edit_approve")} icon={<Check />} /> Guardar y aprobar
+            <BusyIcon busy={busyKey === keyOf("edit_approve")} icon={<Check />} /> Guardar y enviar
           </Button>
           <Button type="button" variant="ghost" className={ACTION_BUTTON_CLASS} disabled={disabled} onClick={onUndo}>
             <Undo2 /> Deshacer cambios

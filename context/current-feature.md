@@ -240,6 +240,13 @@ gives prices, product details or advice.
   `callback_query` buttons, a reconcile block, one `create-contact` line (tags new web leads, off by default),
   `scripts/test-ai-setter.ts` and `scripts/ai-setter-try.ts`, `@anthropic-ai/sdk` pinned. Setup, env, workflows, tests
   and the written do-not-contact policy: `AI_SETTER_SETUP.md`.
+- **Review mode + enroll everyone (2026-12-03, branch `feature/ai-setter-review-and-enroll`).** Approving a template now
+  means "the wording is right": every message still waits for Isaac (Telegram card with the text + [Enviar], or edit and
+  send in the Bandeja) until he switches that template to **Envío automático** in Ajustes (`ai_setter_auto_templates`;
+  the booking confirmations start automatic). Ajustes shows per template reviewed / sent-unchanged in 90 days, "lista
+  para envío automático" at 30+ and 90%+. The AI sees Isaac's 6 latest edits (masked) as style examples each turn.
+  `AI_SETTER_ENROLL_ALL=true` answers every contact, no tag needed, except any `legal_shield*` tag and the exclusion
+  tags; the GHL workflows must drop their tag filter.
 - **Isaac's own voice (2026-11-30, branch `feature/ai-setter-voice`).** Every template rewritten in Isaac's first person
   ("Can I give you a quick call…", "Le llamo…"); a call is always "a couple of minutes" / "un par de minutos". No upfront
   AI note by default (`AI_SETTER_DISCLOSE_AI=false`, Isaac's decision): the first message is greeting + text + STOP line.

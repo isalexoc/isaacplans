@@ -74,6 +74,8 @@ export type LeadItem = {
   crmUrl: string | null;
 };
 
+export type ReviewStats = { reviewed: number; unedited: number };
+
 export type TemplateItem = {
   id: string;
   hash: string;
@@ -83,6 +85,12 @@ export type TemplateItem = {
   approved: boolean;
   /** Approved once, but the text changed since: needs a new approval. */
   approvalOutdated: boolean;
+  /** Goes out without Isaac's OK (approved + automatic); otherwise every message waits for him. */
+  autoSend: boolean;
+  /** Automatic unless Isaac turns it off (the booking confirmations). */
+  autoByDefault: boolean;
+  /** Last 90 days: messages from it Isaac reviewed and released, and how many he sent unchanged. */
+  review: ReviewStats;
   description: { en: string; es: string };
   variants: Array<{ lang: Lang; register: Register; text: string }>;
 };
@@ -97,6 +105,7 @@ export type SettingsView = {
   busyUntil: string | null;
   schedule: WeeklySchedule;
   approvedTemplates: Record<string, string>;
+  autoTemplates: Record<string, string>;
   failedClosed: boolean;
 };
 
@@ -109,6 +118,8 @@ export type SettingsResponse = {
   success: true;
   settings: SettingsView;
   templates: TemplateItem[];
+  /** The AI's own wording (no template): last 90 days, reviewed and sent unchanged. */
+  freeTextReview: ReviewStats;
   config: ConfigStatus;
   /** `today` / `last7d` are null when the stats tables could not be read (e.g. before migration 0045). */
   stats: {

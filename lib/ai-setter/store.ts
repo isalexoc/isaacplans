@@ -650,7 +650,53 @@ export const aiSetterStore: StorePort = {
   reserveBudget,
   settleBudget,
   countTurnsSince,
+  recentEdits,
 };
+
+/** Statuses of a message Isaac released (it went out, or is on its way). */
+const RELEASED_STATUSES: MessageStatus[] = ["approved", "sending", "sent", "send_unknown"];
+
+/**
+ * Isaac's most recent edits: what the AI drafted (`before`) and what he sent instead (`after`),
+ * newest first, with the lead's first name so the caller can mask it. Feeds the model's
+ * <isaac_edits> examples, so its drafts drift toward how he writes.
+ */
+async function recentEdits(limit: number): Promise<Array<{ before: string; after: string; firstName: string | null }>> {
+  const rows = await db
+    .select({ before: M.originalBody, after: M.body, firstName: L.firstName })
+    .from(M)
+    .leftJoin(L, eq(L.contactId, M.contactId))
+    .where(and(isNotNull(M.originalBody), isNotNull(M.body), inArray(M.status, RELEASED_STATUSES)))
+    .orderBy(desc(M.approvedAt))
+    .limit(clampLimit(limit, 10));
+  return rows.flatMap((r) => (r.before && r.after ? [{ before: r.before, after: r.after, firstName: r.firstName }] : []));
+}
+
+/**
+ * Per template (and "free_text"), messages Isaac reviewed and released since `since`, and how many
+ * of those he sent without changing a word: the numbers behind "switch this one to automatic".
+ * Isaac's "Estoy llamando" tap is his own message, not a review, so `call_now_calling` is left out.
+ */
+export async function templateReviewStats(since: Date): Promise<Record<string, { reviewed: number; unedited: number }>> {
+  const key = sql<string>`coalesce(${M.templateId}, 'free_text')`;
+  const rows = await db
+    .select({
+      key,
+      reviewed: count(),
+      unedited: sql<number>`count(*) filter (where ${M.originalBody} is null)`,
+    })
+    .from(M)
+    .where(
+      and(
+        isNotNull(M.approvedBy),
+        inArray(M.status, RELEASED_STATUSES),
+        gte(M.createdAt, since),
+        sql`coalesce(${M.templateId}, '') <> 'call_now_calling'`
+      )
+    )
+    .groupBy(key);
+  return Object.fromEntries(rows.map((r) => [r.key, { reviewed: Number(r.reviewed), unedited: Number(r.unedited) }]));
+}
 
 // ─── Admin panel, reconcile and retention ──────────────────────────────────────────────────
 

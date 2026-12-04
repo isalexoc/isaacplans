@@ -70,10 +70,12 @@ import {
   MAX_LLM_CALLS_PER_TURN,
   OUT_OF_LICENSE_STATE_TAG,
   getAiSetterConfig,
+  hasExclusionTag,
+  isAiManagedContact,
   missingAiSetterConfig,
   type AiSetterConfig,
 } from "../lib/ai-setter/config";
-import { buildUserContent, refreshOfferLabels, renderFacts, renderThread, type TurnFacts } from "../lib/ai-setter/context";
+import { buildUserContent, refreshOfferLabels, renderFacts, renderIsaacEdits, renderThread, type TurnFacts } from "../lib/ai-setter/context";
 import {
   attachmentKindOf,
   channelOfMessageType,
@@ -105,6 +107,8 @@ import {
   TEMPLATE_META,
   getTemplateText,
   isComplianceTemplate,
+  isAutoSendTemplate,
+  DEFAULT_AUTO_TEMPLATES,
   isTemplateId,
   renderTemplate,
   templateCatalog,
@@ -3197,6 +3201,16 @@ class FakeStore implements StorePort {
     await tick();
     return this.events.filter((e) => e.type === "turn" && e.at.getTime() >= since.getTime()).length;
   }
+
+  async recentEdits(limit: number): Promise<Array<{ before: string; after: string; firstName: string | null }>> {
+    await tick();
+    const released = new Set<MessageStatus>(["approved", "sending", "sent", "send_unknown"]);
+    return this.messages
+      .filter((m) => m.originalBody && m.body && released.has(m.status))
+      .sort((a, b) => (b.approvedAt?.getTime() ?? 0) - (a.approvedAt?.getTime() ?? 0))
+      .slice(0, limit)
+      .map((m) => ({ before: m.originalBody as string, after: m.body as string, firstName: this.leads.get(m.contactId)?.firstName ?? null }));
+  }
 }
 
 const isoFormatters = new Map<string, Intl.DateTimeFormat>();
@@ -3586,6 +3600,8 @@ type WorldOptions = {
   lead?: LeadPreset;
   contact?: Partial<ContactSnapshot>;
   approve?: "all" | "none" | TemplateId[];
+  /** Which approved templates go out on their own (defaults to `approve`: the pre-review behavior). */
+  auto?: "all" | "none" | TemplateId[];
   licensed?: string[] | null;
   env?: Record<string, string>;
   llm?: LlmPort;
@@ -3616,7 +3632,7 @@ class World {
     this.ghl = new FakeGhl(this.clock);
     this.llm = new FakeLlm();
     this.license = new FakeLicense(o.licensed === undefined ? LICENSED : o.licensed);
-    this.settings = new FakeSettings({ paused: false, busyUntil: null, schedule: DEFAULT_SCHEDULE, approvedTemplates: approvals(o.approve ?? "all"), failedClosed: false });
+    this.settings = new FakeSettings({ paused: false, busyUntil: null, schedule: DEFAULT_SCHEDULE, approvedTemplates: approvals(o.approve ?? "all"), autoTemplates: approvals(o.auto ?? o.approve ?? "all"), failedClosed: false });
     this.config = getAiSetterConfig(envOf({
       AI_SETTER_ENABLED: "true",
       AI_SETTER_DRY_RUN: "false",
@@ -4950,6 +4966,138 @@ async function scenarioTests(): Promise<void> {
       m.body
     );
     check("…and the prompt switches to the assistant voice", w.llm.sessions[0].system.includes("you are an AI assistant and never pretend otherwise"));
+  }
+
+  section("review mode: approved templates wait for Isaac unless automatic; booking confirmations start automatic");
+  {
+    const approved = approvals("all");
+    const hashOf = (id: TemplateId) => templateHash(id);
+    check(
+      "isAutoSendTemplate: approved alone is not enough; switched on = yes; booking confirmations by default; 'manual' turns a default off; unapproved never",
+      !isAutoSendTemplate({ approvedTemplates: approved, autoTemplates: {} }, "offer_times") &&
+        isAutoSendTemplate({ approvedTemplates: approved, autoTemplates: { offer_times: hashOf("offer_times") } }, "offer_times") &&
+        DEFAULT_AUTO_TEMPLATES.every((id) => isAutoSendTemplate({ approvedTemplates: approved, autoTemplates: {} }, id)) &&
+        !isAutoSendTemplate({ approvedTemplates: approved, autoTemplates: { confirm_booking: "manual" } }, "confirm_booking") &&
+        !isAutoSendTemplate({ approvedTemplates: {}, autoTemplates: { offer_times: hashOf("offer_times") } }, "offer_times") &&
+        !isAutoSendTemplate({ approvedTemplates: approved, autoTemplates: { offer_times: "an-older-hash" } }, "offer_times")
+    );
+  }
+  {
+    const w = new World({ approve: "all", auto: "none" });
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    await w.incoming(ES_ASK);
+    const m = w.last();
+    const card = w.alerts("draft_ready")[0];
+    check(
+      "an approved but not automatic template is a draft: nothing queued, and the Telegram card shows its text",
+      m.templateId === "offer_times" &&
+        m.status === "draft" &&
+        w.queue.of("send").length === 0 &&
+        card?.messageId === m.id &&
+        card.preview === m.body,
+      { status: m.status, preview: card?.preview }
+    );
+    await w.approve(m.id);
+    const sent = await w.sendPending();
+    check("…Isaac's OK sends it", sent[0]?.kind === "sent" && w.writes("sendMessage").length === 1, sent);
+    w.advance(2 * MIN);
+    w.llm.script({ steps: [book("A"), tpl("confirm_booking")] });
+    await w.incoming("Sí, el primero");
+    const confirm = w.last();
+    check("…while a booking confirmation goes out on its own (default automatic)", confirm.templateId === "confirm_booking" && confirm.status === "approved", confirm.status);
+  }
+  {
+    const w = new World({ approve: "all", auto: "none" });
+    w.settings.value.autoTemplates = { confirm_booking: "manual" };
+    await w.seedLiveOffers();
+    w.llm.script({ steps: [book("A"), tpl("confirm_booking")] });
+    await w.incoming("Sí, el primero");
+    check("'Que espere mi OK' on a booking confirmation makes it wait too", w.last().templateId === "confirm_booking" && w.last().status === "draft", w.last().status);
+  }
+  {
+    const w = new World({ approve: "all", auto: "all" });
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    await w.incoming(ES_ASK);
+    const m = w.last();
+    w.settings.value.autoTemplates = {};
+    const res = await w.sendPending();
+    check(
+      "automatic switched off after it was queued → back to the inbox as a draft, not sent",
+      m.status === "approved" && res[0]?.reason === "template_not_approved" && (await w.message(m.id)).status === "draft" && w.writes("sendMessage").length === 0,
+      res
+    );
+  }
+
+  section("enrollment: every contact with AI_SETTER_ENROLL_ALL, never Legal Shield");
+  check(
+    "isAiManagedContact: tag required by default; enroll-all takes everyone; any legal_shield* tag and the exclusion tags always keep a contact out",
+    !isAiManagedContact(["final expense lead"], false) &&
+      isAiManagedContact(["ai_setter"], false) &&
+      isAiManagedContact([], true) &&
+      isAiManagedContact(["final expense lead", "spanish"], true) &&
+      !isAiManagedContact(["legal_shield_optin_ads"], true) &&
+      !isAiManagedContact(["Legal_Shield_Intake"], true) &&
+      !isAiManagedContact(["ai_setter", "legal_shield_guide_funnel"], true) &&
+      !isAiManagedContact(["ai_setter_off"], true) &&
+      !isAiManagedContact(["tcpa_litigator_risk"], true) &&
+      hasExclusionTag(["legal_shield_proteccion_legal"]) &&
+      !hasExclusionTag(["legalshield fan"])
+  );
+  {
+    const w = new World({ env: { AI_SETTER_ENROLL_ALL: "true" }, contact: { tags: ["inbound call"] } });
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    const r = await w.incoming(ES_ASK);
+    check("AI_SETTER_ENROLL_ALL=true: a contact without the ai_setter tag (e.g. created by a phone call) is answered", r.reason === "template_offer_times", r);
+    const ls = new World({ env: { AI_SETTER_ENROLL_ALL: "true" }, contact: { tags: ["legal_shield_optin_ads"] } });
+    const rls = await ls.incoming(ES_ASK);
+    check("…but a Legal Shield contact never is (excluded_tag, no model, nothing sent)", rls.reason === "excluded_tag" && ls.llm.sessions.length === 0 && ls.msgs().length === 0, rls);
+    const off = new World({ contact: { tags: ["inbound call"] } });
+    const roff = await off.incoming(ES_ASK);
+    check("AI_SETTER_ENROLL_ALL off (default): an untagged contact is not_enrolled", roff.reason === "not_enrolled" && off.llm.sessions.length === 0, roff);
+  }
+
+  section("learning: Isaac's edits become style examples for the model");
+  {
+    const examples = renderIsaacEdits([
+      {
+        before: "Hola Lucía, ¿le puedo hacer una llamada rápida hoy a las 4:30 de la tarde? Responda STOP para no recibir más mensajes.",
+        after: "Hola Lucía! Le marco hoy a las 4:30 pm, ¿le queda bien? Llámeme al (305) 555-0142 si prefiere.",
+        firstName: "Lucía",
+      },
+      { before: "Same text", after: "Same text", firstName: null },
+    ]);
+    check(
+      "renderIsaacEdits: the lead's name masked, the STOP line dropped, phone numbers masked, unchanged pairs skipped",
+      examples.includes("<isaac_edits") &&
+        examples.includes("Hola [name]") &&
+        !examples.includes("Lucía") &&
+        !examples.includes("STOP") &&
+        examples.includes("[phone]") &&
+        !examples.includes("Same text"),
+      examples
+    );
+    check("no edits → no section at all", renderIsaacEdits([]) === "");
+  }
+  {
+    const w = new World({ approve: "all", auto: "none" });
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    await w.incoming(ES_ASK);
+    const d = w.last();
+    await w.store.transitionMessage(d.id, ["draft"], "approved", {
+      body: "Hola Lucia! Le puedo marcar hoy un ratito, ¿a qué hora le queda mejor?",
+      originalBody: d.body,
+      approvedBy: "admin_test",
+      approvedAt: w.clock.now(),
+    });
+    w.advance(5 * MIN);
+    w.llm.script({ steps: [slots(), tpl("offer_times", ["A", "B"])] });
+    await w.incoming("Mejor en la tarde");
+    const content = w.llm.sessions[1].userContent;
+    check(
+      "the next turn shows the model Isaac's edit (masked) before the turn instruction",
+      content.includes("<isaac_edits") && content.includes("Le puedo marcar hoy un ratito") && content.includes("Hola [name]"),
+      content.slice(-700)
+    );
   }
 
   section("send.ts gates (re-checked right before the POST)");

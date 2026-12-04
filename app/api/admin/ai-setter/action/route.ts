@@ -46,6 +46,8 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save_schedule"), schedule }),
   z.object({ action: z.literal("approve_template"), templateId }),
   z.object({ action: z.literal("revoke_template"), templateId }),
+  z.object({ action: z.literal("auto_template"), templateId }),
+  z.object({ action: z.literal("manual_template"), templateId }),
 ]);
 
 // ─── Double-tap / retry safety ─────────────────────────────────────────────────────────────

@@ -46,15 +46,15 @@ import {
 } from "./compliance";
 import {
   AI_BOOKED_TAG,
-  AI_SETTER_TAG,
-  EXCLUSION_TAGS,
+  hasExclusionTag,
+  isAiManagedContact,
   MAX_LLM_CALLS_PER_TURN,
   OUT_OF_LICENSE_STATE_TAG,
   PRICE_MICROS,
   RESERVE_INPUT_TOKENS_PER_CALL,
   RESERVE_OUTPUT_TOKENS_PER_CALL,
 } from "./config";
-import { buildUserContent, refreshOfferLabels, renderThread, type TurnFacts } from "./context";
+import { buildUserContent, refreshOfferLabels, renderIsaacEdits, renderThread, type TurnFacts } from "./context";
 import { guardFreeText } from "./guard";
 import { composeWithIntro, dispatchOutbound, introDecision, introParts, type DispatchContext, type DispatchResult } from "./outbound";
 import { BOOKING_PATHS, PRODUCT_LABELS, calendarIdFor, languageFromTags, productFromSignals, topicPhrase } from "./product";
@@ -111,6 +111,8 @@ const LIVE_OFFER_MAX_AGE_MS = 3 * 86_400_000;
 /** A message this recent is a live conversation: compliance texts and immediate replies are OK. */
 const FRESH_MS = 30 * 60_000;
 const OTHER_TEXT_CHANNELS: ThreadChannel[] = ["Email", "FB", "IG", "Live_Chat"];
+/** How many of Isaac's latest edits the model sees as style examples. */
+const EDIT_EXAMPLES = 6;
 
 const EMPTY_USAGE: LlmUsage = {
   model: "",
@@ -134,11 +136,6 @@ type Ctx = {
   dispatched: boolean;
   finished: boolean;
 };
-
-function hasTag(contact: ContactSnapshot, tag: string): boolean {
-  const t = tag.toLowerCase();
-  return contact.tags.some((x) => x.trim().toLowerCase() === t);
-}
 
 function siteHost(siteUrl: string): string {
   try {
@@ -522,7 +519,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
   const unhandled = unhandledInbound(messages, lead);
   const otherUnhandled = unhandledOtherInbound(messages, lead, now);
   const watermark = watermarkOf(newestIn, firstName);
-  const aiManaged = hasTag(contact, AI_SETTER_TAG) && !EXCLUSION_TAGS.some((t) => hasTag(contact, t));
+  const aiManaged = isAiManagedContact(contact.tags, config.enrollAll);
   const unhandledText = unhandled.map((m) => m.body).join("\n");
   const quickLang: Lang = detectMessageLanguage(unhandledText) ?? lead.language ?? languageFromTags(contact.tags);
   const comp: Comp = {
@@ -545,7 +542,7 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
   if (!e164) return finishPlain(ctx, watermark, "skipped", "no_valid_phone");
   if (await store.isSuppressed(e164)) return finishPlain(ctx, watermark, "skipped", "suppressed");
   if (settings.paused) return finishPlain(ctx, {}, "skipped", "paused_all");
-  if (!aiManaged) return finishPlain(ctx, watermark, "skipped", hasTag(contact, AI_SETTER_TAG) ? "excluded_tag" : "not_enrolled");
+  if (!aiManaged) return finishPlain(ctx, watermark, "skipped", hasExclusionTag(contact.tags) ? "excluded_tag" : "not_enrolled");
   if (lead.status === "opted_out" || lead.status === "stopped") return finishPlain(ctx, watermark, "skipped", `status_${lead.status}`);
   if (lead.status === "handoff") return finishPlain(ctx, watermark, "skipped", "with_isaac");
   let resumed = false;
@@ -873,6 +870,8 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
       callNowActive: lead.callNowState === "waiting" || lead.callNowState === "calling" ? lead.callNowState : null,
       callNowUsedToday,
     };
+    // Isaac's latest edits: style examples (a failed read just means none this turn).
+    const editExamples = await store.recentEdits(EDIT_EXAMPLES).catch(() => []);
     const toolState: ToolState = newToolState();
     const toolCtx: ToolContext = {
       ports: ctx.ports,
@@ -893,7 +892,11 @@ async function turnBody(ctx: Ctx): Promise<TurnResult> {
     const session = ctx.ports.llm.startSession({
       system: buildSystemPrompt(config),
       tools: TOOL_DEFS,
-      userContent: buildUserContent(facts, renderThread(messages, { ourGhlIds: ourIds, isaacUserId: config.isaacUserId, leadZone, now })),
+      userContent: buildUserContent(
+        facts,
+        renderThread(messages, { ourGhlIds: ourIds, isaacUserId: config.isaacUserId, leadZone, now }),
+        renderIsaacEdits(editExamples)
+      ),
       executeTool,
       maxCalls: MAX_LLM_CALLS_PER_TURN,
       deadlineAt: ctx.ports.deadlineAt,

@@ -66,6 +66,11 @@ export type AiSetterConfig = {
    * first-person claims ("I'll call you", "it's Isaac"), the assistant voice.
    */
   discloseAi: boolean;
+  /**
+   * Answer every contact (no `ai_setter` tag needed) except those with an exclusion tag or a
+   * `legal_shield*` tag. The GHL "Customer Replied" workflow must then drop its tag filter.
+   */
+  enrollAll: boolean;
 };
 
 export const AI_SETTER_QUEUE_PATH = "/api/queue/ai-setter";
@@ -91,6 +96,31 @@ export const EXCLUSION_TAGS = [
   "tcpa_litigator_risk",
   AI_OFF_TAG,
 ] as const;
+
+/**
+ * Tag prefixes that keep a contact out, whatever else it has: every Legal Shield tag starts with
+ * `legal_shield` (Ysmael's business, not insurance: `legal_shield`, `legal_shield_intake`,
+ * `legal_shield_guide_funnel`, `legal_shield_optin_ads`, …).
+ */
+export const EXCLUSION_TAG_PREFIXES = ["legal_shield"] as const;
+
+/** An exclusion tag (exact) or a tag with an excluded prefix. */
+export function hasExclusionTag(tags: readonly string[]): boolean {
+  return tags.some((raw) => {
+    const t = raw.trim().toLowerCase();
+    return (EXCLUSION_TAGS as readonly string[]).includes(t) || EXCLUSION_TAG_PREFIXES.some((p) => t.startsWith(p));
+  });
+}
+
+/**
+ * Does the AI answer this contact? Never with an exclusion tag. Otherwise: every contact when
+ * AI_SETTER_ENROLL_ALL is on (Isaac, 2026-12-03: however the contact was created), else only
+ * contacts tagged `ai_setter`.
+ */
+export function isAiManagedContact(tags: readonly string[], enrollAll: boolean): boolean {
+  if (hasExclusionTag(tags)) return false;
+  return enrollAll || tags.some((t) => t.trim().toLowerCase() === AI_SETTER_TAG);
+}
 
 /**
  * Never more than this many Claude API calls in one turn: up to two tool steps (e.g. set the
@@ -222,6 +252,7 @@ export function getAiSetterConfig(env: NodeJS.ProcessEnv = process.env): AiSette
     appointmentMinutes: parseIntInRange(env.AI_SETTER_APPOINTMENT_MINUTES, 30, 10, 120),
     replyToHelp: parseBool(env.AI_SETTER_REPLY_HELP, true),
     discloseAi: parseBool(env.AI_SETTER_DISCLOSE_AI, false),
+    enrollAll: parseBool(env.AI_SETTER_ENROLL_ALL, false),
   };
 }
 

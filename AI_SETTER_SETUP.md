@@ -433,6 +433,7 @@ also takes `AI_SETTER_DRY_RUN=false`.
 | `AI_SETTER_EFFORT` | no | `low` | `low`, `medium` or `high`. Higher effort costs more; measure in shadow mode before raising it. |
 | `AI_SETTER_MAX_TOKENS` | no | `8000` | Output cap per Claude call, 1,024–32,000. |
 | `AI_SETTER_DAILY_BUDGET_USD` | no | `10` | Claude spend per day (Eastern), 0–1,000. Each turn first reserves a realistic worst case (about US$0.54: 4 calls × 12k input + 3k output tokens at fallback rates), then settles the real cost. Over budget, the lead is told Isaac will reply and Isaac gets an alert. Alerts at 50, 80 and 100%. |
+| `AI_SETTER_ENROLL_ALL` | no | `false` | `true`: every contact is answered, no `ai_setter` tag needed, except Legal Shield (`legal_shield*` tags) and the exclusion tags. Remove the tag filter from the GHL workflows too. |
 | `AI_SETTER_TAG_NEW_LEADS` | no | `false` | `true`: `create-contact` adds `ai_setter` to new web leads (never LegalShield or Agent CRM affiliate leads). It lets the AI answer them; it never sends a first message. |
 | `AI_SETTER_TEST_CONTACT_IDS` | no | empty | Comma-separated contact ids that `pnpm ai-setter:try` may write to (`--book … --yes`). Empty: the CLI never writes. Your own test contact only. |
 | `AI_SETTER_AGENT_PHONE` | no | `(540) 426-1804` | The number leads are told Isaac calls from (booking confirmation, HELP). |
@@ -508,11 +509,14 @@ these tables. Only the panel fails until the migration runs.
 2. **Trigger: Customer Replied.**
    - Filter **Reply channel**: SMS and WhatsApp. If the filter takes only one value, add the
      trigger twice, once per channel.
-   - Filter **Has tag**: `ai_setter`.
-   - Filter **Doesn't have tag**: `legal_shield`, `agent_crm_affiliate`, `tcpa_litigator_risk`,
-     `ai_setter_off` (one filter per tag if needed).
+   - Filter **Has tag**: `ai_setter`, only while `AI_SETTER_ENROLL_ALL` is off. With it on
+     (every contact), **remove this filter**, or untagged contacts never reach the app.
+   - Filter **Doesn't have tag**: `legal_shield`, `legal_shield_intake`,
+     `legal_shield_guide_funnel`, `agent_crm_affiliate`, `tcpa_litigator_risk`, `ai_setter_off`
+     (one filter per tag if needed).
 
-   The app re-checks every tag itself; the filters just save webhook runs.
+   The app re-checks every tag itself (any tag starting with `legal_shield` keeps a contact
+   out); the filters just save webhook runs.
 3. **Action: Custom Webhook.** It's a Workflow Premium action at US$0.01 per run after 100 free
    runs, and the Agent CRM agency must have Premium Features enabled.
    - **Method:** POST
@@ -532,7 +536,7 @@ later (the debounce), plus Claude's time.
 
 1. Create a workflow named **AI Setter – Isaac respondió**.
 2. **Trigger: User Replied** (a team member replied to the contact), filter **Has tag**
-   `ai_setter`.
+   `ai_setter` (no tag filter when `AI_SETTER_ENROLL_ALL` is on).
 3. **Action: Custom Webhook**, with the same URL, authorization and header. Body:
    `{"event":"user_replied","contactId":"{{contact.id}}"}`.
 4. Allow Re-entry **ON**, no Wait steps, then **Publish**.
@@ -564,12 +568,18 @@ that aren't about a contact (budget, errors) then reach only the Vercel logs.
 > **Isaac:** primero modo sombra (no sale nada), después aprobar las plantillas, y solo entonces
 > `AI_SETTER_DRY_RUN=false`.
 
-**Enroll leads.** The AI answers only contacts with the `ai_setter` tag:
-- `AI_SETTER_TAG_NEW_LEADS=true`: `create-contact` tags new web leads, never LegalShield or Agent
-  CRM affiliate leads;
-- and/or bulk-add `ai_setter` in GHL (Contacts → select → Add Tag).
+**Enroll leads.** Two ways:
+- **Everyone (Isaac's choice, 2026-12-03):** `AI_SETTER_ENROLL_ALL=true`. Every contact the AI
+  hears from is answered, however it was created (a form, a call, Telegram, Senior Life, by
+  hand), except contacts with any tag starting with `legal_shield` (Ysmael's business) and the
+  exclusion tags (`agent_crm_affiliate`, `tcpa_litigator_risk`, `ai_setter_off`). Remove the
+  "Has tag ai_setter" filter from the GHL workflows. Put `ai_setter_off` on family, friends or
+  anyone else the AI should leave alone.
+- **Only tagged contacts:** leave it off; `AI_SETTER_TAG_NEW_LEADS=true` tags new web leads, and/or
+  bulk-add `ai_setter` in GHL (Contacts → select → Add Tag).
 
-In Phase 1 the tag only lets the AI **answer** when a lead writes. It never sends a first message.
+In Phase 1 enrollment only lets the AI **answer** when a contact texts. It never sends a first
+message, and a contact who only calls gets nothing from it.
 
 **Rollout:**
 1. **Shadow.** `AI_SETTER_ENABLED=true` with `AI_SETTER_DRY_RUN=true` (the default). Real
@@ -577,12 +587,20 @@ In Phase 1 the tag only lets the AI **answer** when a lead writes. It never send
    the templates and the tone, and watch the cost per turn before settling the daily budget.
 2. **Approve the templates** in Ajustes. One approval covers a template's English, Spanish-usted
    and Spanish-tú wording. It's stored as a hash, so any wording change in the code sends the
-   template back to "to approve". An unapproved template waits in the inbox like free text. HELP
-   and opt-out replies never need approval.
-3. **Approval mode.** `AI_SETTER_DRY_RUN=false`. Approved templates go out on their own at once;
-   free text waits for **[Enviar]** in Telegram or the panel.
-4. **Phase 2, later.** A reply type goes automatic when its numbers justify it (30+ reviewed, 90%+
-   sent unedited). Proactive messages come once their gates are in place.
+   template back to "to approve". HELP and opt-out replies never need approval.
+3. **Approval mode.** `AI_SETTER_DRY_RUN=false`. Every message waits for Isaac: a card in
+   Telegram with the text and **[Enviar]**, and the Bandeja, where he can also **edit it and send
+   his version** ("Guardar y enviar"). Approving a template only says its wording is right; it
+   still waits. The exceptions go out on their own: HELP and opt-out answers (required), the
+   booking confirmations (the appointment already exists), and Isaac's own "Estoy llamando" tap.
+   Bookings themselves happen as soon as a lead picks a time Isaac already approved.
+4. **Learning, then automatic.** Each edit Isaac makes is kept (the AI's draft and what he sent),
+   and the AI sees his 6 latest edits as style examples on every turn, so its drafts drift toward
+   how he writes. Ajustes shows, per template, how many messages he reviewed in the last 90 days
+   and how many he sent unchanged; at 30+ reviewed and 90%+ unchanged it says "lista para envío
+   automático". **Envío automático** on a template lets it go out on its own; **Que espere mi OK**
+   takes it back. The AI's own wording (no template) always waits for him.
+5. **Later (Phase 2).** Proactive first messages once their gates are in place.
 
 **Off switches**, fastest first:
 - Ajustes → pause everything (no deploy). "Estoy ocupado hasta" only stops call-now offers until
