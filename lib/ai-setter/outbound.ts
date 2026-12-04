@@ -12,7 +12,7 @@
 
 import { autoFixEnglishPunctuation } from "./guard";
 import { safeCode } from "./text-utils";
-import { isComplianceTemplate, templateHash, type TemplateId } from "./templates";
+import { isAutoSendTemplate, isComplianceTemplate, templateHash, type TemplateId } from "./templates";
 import { withDisclosure } from "./ui-strings";
 import type {
   AiSetterPorts,
@@ -150,12 +150,14 @@ export async function dispatchOutbound(
   const compliance = req.templateId ? isComplianceTemplate(req.templateId) : false;
   const hash = req.templateId ? templateHash(req.templateId) : null;
   const approvedTemplate = Boolean(req.templateId && hash && ctx.settings.approvedTemplates[req.templateId] === hash);
+  // Approved is not enough: only an automatic template goes out without Isaac's OK.
+  const autoSend = Boolean(req.templateId && isAutoSendTemplate(ctx.settings, req.templateId));
 
   const status: MessageRecord["status"] = config.dryRun
     ? "shadow"
     : compliance
       ? "approved"
-      : req.kind === "template" && approvedTemplate && !req.forceApproval
+      : req.kind === "template" && autoSend && !req.forceApproval
         ? "approved"
         : "draft";
 
@@ -179,7 +181,7 @@ export async function dispatchOutbound(
     intent: safeCode(req.intent, "free_text"),
     inReplyToInboundId: req.inReplyToInboundId,
     turnRunId: req.turnRunId,
-    decision: { ...req.decision, compliance, approvedTemplate },
+    decision: { ...req.decision, compliance, approvedTemplate, autoSend },
     guardFlags: req.guardFlags,
     model: req.usage?.model ?? null,
     inputTokens: req.usage?.inputTokens ?? 0,
@@ -204,8 +206,8 @@ export async function dispatchOutbound(
       state: ctx.stateCode,
       leadLocalTime: ctx.leadLocalTime,
       sendsAt: ctx.sendsAtLabel,
-      // The AI's own words (never the lead's), so Isaac reads what [Enviar] approves.
-      preview: req.kind === "free_text" ? req.text.slice(0, 500) : null,
+      // Our own words (the AI's or a template's, never the lead's), so Isaac reads what [Enviar] approves.
+      preview: req.text.slice(0, 500),
     });
   }
   await store.recordEvent(req.contactId, `outbound_${status}`, {

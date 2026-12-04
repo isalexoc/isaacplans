@@ -15,7 +15,7 @@ import { flagCode, guardFreeText } from "./guard";
 import { composeText, composeWithIntro, introDecision, introParts } from "./outbound";
 import { calendarIdFor } from "./product";
 import { buildPorts, missingConfig } from "./process";
-import { approveTemplate, revokeTemplate, saveSchedule, setBusyUntil, setPaused } from "./settings";
+import { approveTemplate, revokeTemplate, saveSchedule, setBusyUntil, setPaused, setTemplateAutoSend } from "./settings";
 import { invalidateTurn, rewindWatermark } from "./store";
 import { isComplianceTemplate, isTemplateId, renderTemplate, templateHash } from "./templates";
 import { toE164Nanp } from "./text-utils";
@@ -36,7 +36,9 @@ export type AdminActionInput =
   | { action: "set_busy"; minutes: number }
   | { action: "save_schedule"; schedule: WeeklySchedule }
   | { action: "approve_template"; templateId: string }
-  | { action: "revoke_template"; templateId: string };
+  | { action: "revoke_template"; templateId: string }
+  | { action: "auto_template"; templateId: string }
+  | { action: "manual_template"; templateId: string };
 
 export type ActionResult = { ok: boolean; error?: string; data?: unknown };
 
@@ -204,6 +206,14 @@ export async function runAdminAction(input: AdminActionInput, actorUserId: strin
         if (isComplianceTemplate(input.templateId)) return { ok: true };
         if (input.action === "approve_template") await approveTemplate(input.templateId, templateHash(input.templateId));
         else await revokeTemplate(input.templateId);
+        return { ok: true };
+      }
+      case "auto_template":
+      case "manual_template": {
+        if (!isTemplateId(input.templateId)) return { ok: false, error: "Plantilla desconocida" };
+        if (isComplianceTemplate(input.templateId)) return { ok: true };
+        // Automatic means "this exact wording": a later wording change needs a new OK and a new switch.
+        await setTemplateAutoSend(input.templateId, input.action === "auto_template" ? templateHash(input.templateId) : "manual");
         return { ok: true };
       }
       default:

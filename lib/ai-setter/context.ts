@@ -15,6 +15,7 @@ import { formatSlotForText, zoneLabel } from "./availability";
 import { PRODUCT_LABELS } from "./product";
 import { maskForModel } from "./text-utils";
 import { TURN_INSTRUCTION } from "./prompts";
+import { stopFooter } from "./ui-strings";
 import type { CallSignal, Channel, Lang, OfferedSlot, ProductLine, Register, ThreadMessage } from "./types";
 
 export type TurnFacts = {
@@ -145,8 +146,38 @@ export function renderFacts(f: TurnFacts): string {
   return lines.join("\n");
 }
 
-export function buildUserContent(facts: TurnFacts, threadText: string): string {
-  return `<facts>\n${renderFacts(facts)}\n</facts>\n<thread oldest_first="true">\n${threadText}\n</thread>\n${TURN_INSTRUCTION}`;
+export function buildUserContent(facts: TurnFacts, threadText: string, editsText = ""): string {
+  const edits = editsText ? `${editsText}\n` : "";
+  return `<facts>\n${renderFacts(facts)}\n</facts>\n<thread oldest_first="true">\n${threadText}\n</thread>\n${edits}${TURN_INSTRUCTION}`;
+}
+
+const EDIT_TEXT_MAX = 320;
+const STOP_LINES = [stopFooter("en", "usted"), stopFooter("es", "usted"), stopFooter("es", "tu")];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** One edit side, safe for another lead's turn: no STOP line, the lead's name → [name], masked. */
+function cleanEditText(text: string, firstName: string | null): string {
+  let t = text;
+  for (const line of STOP_LINES) t = t.split(line).join("");
+  const name = firstName?.trim() ?? "";
+  if (name.length >= 2) t = t.replace(new RegExp(`(^|[^\\p{L}])${escapeRegExp(name)}(?![\\p{L}])`, "giu"), "$1[name]");
+  return maskForModel(t.replace(/\s+/g, " ").trim(), EDIT_TEXT_MAX);
+}
+
+/**
+ * Isaac's latest edits as style examples (his own words, never the lead's messages): the model
+ * learns his voice from them. Names, times and numbers in them belong to other leads.
+ */
+export function renderIsaacEdits(edits: Array<{ before: string; after: string; firstName: string | null }>): string {
+  const lines = edits
+    .map((e) => ({ before: cleanEditText(e.before, e.firstName), after: cleanEditText(e.after, e.firstName) }))
+    .filter((e) => e.before && e.after && e.before !== e.after)
+    .map((e) => `- draft: ${JSON.stringify(e.before)}\n  isaac_sent: ${JSON.stringify(e.after)}`);
+  if (lines.length === 0) return "";
+  return `<isaac_edits note="How Isaac rewrote recent drafts before sending them (other leads). Write the way he does; never reuse their names, times, numbers or facts.">\n${lines.join("\n")}\n</isaac_edits>`;
 }
 
 /** Labels of live offers re-rendered for "now" (an offer made yesterday says "today" → "yesterday"…). */

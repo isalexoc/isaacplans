@@ -17,8 +17,8 @@ import { smsSegments } from "@/lib/ai-setter/guard";
 import { createAiSetterLogger } from "@/lib/ai-setter/log";
 import { PRODUCT_LABELS } from "@/lib/ai-setter/product";
 import { aiSetterSettings } from "@/lib/ai-setter/settings";
-import { countMessagesSince, getDailyStats, listInbox, listLeads } from "@/lib/ai-setter/store";
-import { TEMPLATE_DESCRIPTIONS, templateCatalog } from "@/lib/ai-setter/templates";
+import { countMessagesSince, getDailyStats, listInbox, listLeads, templateReviewStats } from "@/lib/ai-setter/store";
+import { DEFAULT_AUTO_TEMPLATES, TEMPLATE_DESCRIPTIONS, isAutoSendTemplate, templateCatalog } from "@/lib/ai-setter/templates";
 import type { LeadRecord, MessageRecord, MessageStatus, ProductLine } from "@/lib/ai-setter/types";
 import { localCalendarDateKey } from "@/lib/timezone";
 
@@ -155,15 +155,24 @@ async function leadsBody(): Promise<LeadsResponse> {
 
 // ─── Settings ──────────────────────────────────────────────────────────────────────────────
 
-function templateItems(approvedTemplates: Record<string, string>): TemplateItem[] {
+/** The numbers behind "switch it to automatic": the last 90 days of reviews. */
+const REVIEW_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+
+function templateItems(
+  settings: { approvedTemplates: Record<string, string>; autoTemplates: Record<string, string> },
+  review: Record<string, { reviewed: number; unedited: number }>
+): TemplateItem[] {
   return templateCatalog().map((entry) => {
-    const stored: string | undefined = approvedTemplates[entry.id];
+    const stored: string | undefined = settings.approvedTemplates[entry.id];
     return {
       id: entry.id,
       hash: entry.hash,
       compliance: entry.compliance,
       approved: stored === entry.hash,
       approvalOutdated: stored !== undefined && stored !== entry.hash,
+      autoSend: isAutoSendTemplate(settings, entry.id),
+      autoByDefault: DEFAULT_AUTO_TEMPLATES.includes(entry.id),
+      review: review[entry.id] ?? { reviewed: 0, unedited: 0 },
       description: TEMPLATE_DESCRIPTIONS[entry.id],
       variants: entry.variants,
     };
@@ -187,7 +196,14 @@ async function readStats(day: string): Promise<SettingsResponse["stats"]> {
 
 async function settingsBody(): Promise<SettingsResponse> {
   const day = localCalendarDateKey(new Date(), AGENT_TZ);
-  const [settings, stats] = await Promise.all([aiSetterSettings.read(), readStats(day)]);
+  const [settings, stats, review] = await Promise.all([
+    aiSetterSettings.read(),
+    readStats(day),
+    templateReviewStats(new Date(Date.now() - REVIEW_WINDOW_MS)).catch((error: unknown) => {
+      log.warn("Admin: review stats unavailable", { error: errorName(error) });
+      return {} as Record<string, { reviewed: number; unedited: number }>;
+    }),
+  ]);
   return {
     success: true,
     settings: {
@@ -195,9 +211,11 @@ async function settingsBody(): Promise<SettingsResponse> {
       busyUntil: iso(settings.busyUntil),
       schedule: settings.schedule,
       approvedTemplates: settings.approvedTemplates,
+      autoTemplates: settings.autoTemplates,
       failedClosed: settings.failedClosed,
     },
-    templates: templateItems(settings.approvedTemplates),
+    templates: templateItems(settings, review),
+    freeTextReview: review.free_text ?? { reviewed: 0, unedited: 0 },
     config: getConfigStatus(),
     stats,
   };

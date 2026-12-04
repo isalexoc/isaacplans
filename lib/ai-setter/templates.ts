@@ -409,6 +409,31 @@ export function isTemplateId(v: unknown): v is TemplateId {
 }
 
 /** HELP and opt-out templates: sent by code, never subject to approval, never given the disclosure. */
+/**
+ * Templates that go out on their own once approved, unless Isaac switches them to "manual": the
+ * booking confirmations, because the appointment already exists when they are written (Isaac,
+ * 2026-12-03: "appointments can be automatic"). Every other template waits for his OK until he
+ * switches it to automatic in Ajustes.
+ */
+export const DEFAULT_AUTO_TEMPLATES: readonly TemplateId[] = ["confirm_booking", "confirm_reschedule", "confirm_cancel"];
+
+/**
+ * Does a message from this template go out without Isaac's OK? Only an APPROVED wording (same
+ * hash) that is automatic: switched on for this exact wording, or a default-automatic template
+ * he hasn't switched to "manual". Compliance templates are handled before this (always out).
+ */
+export function isAutoSendTemplate(
+  settings: { approvedTemplates: Record<string, string>; autoTemplates: Record<string, string> },
+  id: TemplateId
+): boolean {
+  const hash = templateHash(id);
+  if (settings.approvedTemplates[id] !== hash) return false;
+  const choice = settings.autoTemplates[id];
+  if (choice === hash) return true;
+  if (choice === "manual") return false;
+  return DEFAULT_AUTO_TEMPLATES.includes(id);
+}
+
 export function isComplianceTemplate(id: TemplateId): boolean {
   return TEMPLATE_META[id].compliance;
 }

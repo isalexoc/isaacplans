@@ -27,6 +27,7 @@ const KEYS = {
   busyUntil: "ai_setter_busy_until",
   schedule: "ai_setter_schedule",
   templates: "ai_setter_templates",
+  autoTemplates: "ai_setter_auto_templates",
 } as const;
 
 const WEEKDAYS: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
@@ -154,7 +155,7 @@ function parseStoredSchedule(value: string | undefined): WeeklySchedule {
 // ─── Read ──────────────────────────────────────────────────────────────────────────────────
 
 function failedClosed(): AiSetterSettings {
-  return { paused: true, failedClosed: true, busyUntil: null, schedule: defaultSchedule(), approvedTemplates: {} };
+  return { paused: true, failedClosed: true, busyUntil: null, schedule: defaultSchedule(), approvedTemplates: {}, autoTemplates: {} };
 }
 
 async function readSettings(): Promise<AiSetterSettings> {
@@ -169,6 +170,7 @@ async function readSettings(): Promise<AiSetterSettings> {
       busyUntil: parseBusyUntil(byKey.get(KEYS.busyUntil)),
       schedule: parseStoredSchedule(byKey.get(KEYS.schedule)),
       approvedTemplates: parseTemplates(byKey.get(KEYS.templates)),
+      autoTemplates: parseTemplates(byKey.get(KEYS.autoTemplates)),
       failedClosed: false,
     };
   } catch (error) {
@@ -219,19 +221,19 @@ function requireToken(value: string, maxChars: number, label: string): string {
 }
 
 /** Writes `next` only if the stored map is still `current`: a compare-and-swap in one statement. */
-async function swapTemplates(current: string | undefined, next: string): Promise<boolean> {
+async function swapTemplates(key: string, current: string | undefined, next: string): Promise<boolean> {
   const now = new Date();
   const rows =
     current === undefined
       ? await db
           .insert(appSettings)
-          .values({ key: KEYS.templates, value: next, updatedAt: now })
+          .values({ key, value: next, updatedAt: now })
           .onConflictDoNothing({ target: appSettings.key })
           .returning({ key: appSettings.key })
       : await db
           .update(appSettings)
           .set({ value: next, updatedAt: now })
-          .where(and(eq(appSettings.key, KEYS.templates), eq(appSettings.value, current)))
+          .where(and(eq(appSettings.key, key), eq(appSettings.value, current)))
           .returning({ key: appSettings.key });
   return rows.length > 0;
 }
@@ -240,17 +242,20 @@ async function swapTemplates(current: string | undefined, next: string): Promise
  * Read-modify-write of the approved-templates map. Guarded by compare-and-swap, so an approve and
  * a revoke tapped at the same moment can never resurrect a revoked template.
  */
-async function updateTemplates(change: (map: Record<string, string>) => Record<string, string>): Promise<void> {
+async function updateTemplates(
+  change: (map: Record<string, string>) => Record<string, string>,
+  key: string = KEYS.templates
+): Promise<void> {
   for (let attempt = 0; attempt < CAS_ATTEMPTS; attempt++) {
     const rows = await db
       .select({ value: appSettings.value })
       .from(appSettings)
-      .where(eq(appSettings.key, KEYS.templates))
+      .where(eq(appSettings.key, key))
       .limit(1);
     const current = rows[0]?.value;
     const next = JSON.stringify(change(parseTemplates(current)));
     if (next === current) return;
-    if (await swapTemplates(current, next)) return;
+    if (await swapTemplates(key, current, next)) return;
   }
   throw new Error("Approved templates changed at the same time; try again");
 }
@@ -260,6 +265,16 @@ export async function approveTemplate(id: string, hash: string): Promise<void> {
   const templateId = requireToken(id, TEMPLATE_ID_MAX_CHARS, "template id");
   const contentHash = requireToken(hash, TEMPLATE_HASH_MAX_CHARS, "template hash");
   await updateTemplates((map) => ({ ...map, [templateId]: contentHash }));
+}
+
+/**
+ * Automatic sending for an approved template: `hash` = send this exact wording without Isaac's OK;
+ * "manual" = every message from it waits for him (also for a default-automatic one).
+ */
+export async function setTemplateAutoSend(id: string, value: string): Promise<void> {
+  const templateId = requireToken(id, TEMPLATE_ID_MAX_CHARS, "template id");
+  const stored = requireToken(value, TEMPLATE_HASH_MAX_CHARS, "template auto-send value");
+  await updateTemplates((map) => ({ ...map, [templateId]: stored }), KEYS.autoTemplates);
 }
 
 /** Revokes a template: from now on it goes to the inbox like free text. */

@@ -385,6 +385,8 @@ export interface StorePort {
   settleBudget(day: string, reservedMicros: number, actualMicros: number): Promise<void>;
   /** Turns started by any lead since `since` (global hourly cap). */
   countTurnsSince(since: Date): Promise<number>;
+  /** Isaac's latest edits (AI draft → what he sent), newest first: style examples for the model. */
+  recentEdits(limit: number): Promise<Array<{ before: string; after: string; firstName: string | null }>>;
 }
 
 export type AiSetterSettings = {
@@ -393,6 +395,12 @@ export type AiSetterSettings = {
   schedule: WeeklySchedule;
   /** templateId → approved content hash. Unapproved templates go to the inbox like free text. */
   approvedTemplates: Record<string, string>;
+  /**
+   * Which approved templates go out without Isaac's OK: templateId → the content hash he switched
+   * to automatic, or "manual" (he switched a default-automatic one off). Missing = the template's
+   * default (`DEFAULT_AUTO_TEMPLATES`: only the booking confirmations). See `isAutoSendTemplate`.
+   */
+  autoTemplates: Record<string, string>;
   /** True when the read failed: callers MUST treat it as paused (fail closed). */
   failedClosed: boolean;
 };
@@ -430,7 +438,7 @@ export type NotifyEvent =
       sendsAt: string;
       /**
        * The AI's draft text (our outbound words, never the lead's message), ≤ 500 chars, so Isaac
-       * reads what he approves with [Enviar]. Null for template drafts.
+       * reads what he approves with [Enviar] (template drafts too).
        */
       preview: string | null;
     }

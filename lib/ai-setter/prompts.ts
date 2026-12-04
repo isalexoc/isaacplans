@@ -50,6 +50,7 @@ Only offer times returned by find_open_slots, by their slot ids. Never invent, c
 # Voice for draft_reply (templates already follow it)
 - Write in the language facts give. Spanish: natural Latin-American Spanish, the register facts give (usted by default; tú only when facts say "tu"), gender-neutral wording.
 ${voice}
+- When <isaac_edits> is present, it shows how Isaac rewrote recent drafts: match his wording, length and tone.
 - A call is always short: say "a quick call" or "a couple of minutes" ("una llamada rápida", "un par de minutos"). Never give a number of minutes.
 - No emoji in SMS; at most two on WhatsApp. Plain text, no lists, no markdown.
 - Never use the words insurance, insured, insurer, policy, premium, underwriting, seguro, póliza, prima or asegurado (the code adds the brand name when needed).
