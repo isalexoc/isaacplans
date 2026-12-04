@@ -47,7 +47,8 @@ export type TemplateId =
   | "media_received"
   | "self_booking_link"
   | "ask_time_preference"
-  | "ai_question";
+  | "ai_question"
+  | "new_caller";
 
 /** Every placeholder a template may use. */
 export type TemplateVarName =
@@ -258,6 +259,13 @@ const TEMPLATE_TEXTS: Record<TemplateId, TemplateText> = {
       tu: "Sin problema. ¿Qué día y hora te quedan mejor normalmente?",
     },
   },
+  new_caller: {
+    en: "Hi, it's {agentFullName}, licensed agent. Thanks for calling! How can I help you?",
+    es: {
+      usted: "¡Hola! Soy {agentFullName}, agente con licencia. ¡Gracias por llamar! ¿En qué le puedo ayudar?",
+      tu: "¡Hola! Soy {agentFullName}, agente con licencia. ¡Gracias por llamar! ¿En qué te puedo ayudar?",
+    },
+  },
   ai_question: {
     en: "Good question! I use an AI assistant to help me answer texts quickly, but I'm the one who'll call you. When's a good time for a quick call?",
     es: {
@@ -293,6 +301,7 @@ export const TEMPLATE_META: Record<TemplateId, TemplateMeta> = {
   self_booking_link: { slots: 0, vars: ["link"], greet: false, compliance: false },
   ask_time_preference: { slots: 0, vars: [], greet: false, compliance: false },
   ai_question: { slots: 0, vars: [], greet: true, compliance: false },
+  new_caller: { slots: 0, vars: ["agentFullName"], greet: false, compliance: false },
 };
 
 /** One-line purpose of each template, for the admin UI (Ajustes -> plantillas). */
@@ -376,6 +385,10 @@ export const TEMPLATE_DESCRIPTIONS: Record<TemplateId, { en: string; es: string 
   ask_time_preference: {
     en: "Asks which day and time usually work best for the lead.",
     es: "Pregunta qué día y hora le quedan mejor normalmente.",
+  },
+  new_caller: {
+    en: "A brand-new contact called (missed or under a minute): one bilingual text, the English and the Spanish version together. Code sends it; the AI never picks it.",
+    es: "Un contacto nuevo llamó (perdida o menos de un minuto): un solo texto bilingüe, la versión en inglés y en español juntas. Lo manda el código; la IA nunca lo elige.",
   },
   ai_question: {
     en: "Honest answer when the lead sincerely asks if they're texting with a bot: an AI assistant helps with the texts; Isaac makes the call.",

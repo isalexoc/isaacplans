@@ -545,6 +545,27 @@ If your builder has no **User Replied** trigger, skip this workflow. Isaac's rep
 caught: the next turn reads the thread and pauses the AI, and every send re-checks the thread
 first. This workflow only makes the pause, and voiding the drafts, immediate.
 
+### "AI Setter – Contacto nuevo" (a new caller gets one text)
+
+1. Create a workflow named **AI Setter – Contacto nuevo**.
+2. **Trigger: Contact Created.** No filter (the app decides).
+3. **Action: Custom Webhook**, with the same URL, authorization and header. Body:
+   `{"event":"contact_created","contactId":"{{contact.id}}"}`.
+4. No other steps, then **Publish**.
+
+About 4 minutes later the app looks at the contact. Only a brand-new contact whose first activity
+is an **inbound call that was missed or lasted under a minute** gets one bilingual text, the
+`new_caller` template ("Hi, it's Isaac Orraiz, licensed agent. Thanks for calling! How can I help
+you?" + the Spanish version), and only if nobody has called or texted them back yet, they haven't
+texted, the AI never wrote to them, and they aren't excluded (`legal_shield*`,
+`ai_setter_off`…). It waits for Isaac's OK like any template until he switches `new_caller` to
+automatic, and follows the reply window (a late-night call gets it in the morning). Contacts created
+by a form or by hand are skipped. No Claude call; GHL charges $0.01 per run. Needs
+`AI_SETTER_ENROLL_ALL=true` (or the `ai_setter` tag on the contact).
+
+**Test:** from a phone that isn't in the CRM, call the business number, hang up before anyone
+answers, and wait ~5 minutes: the draft shows in Telegram and the Bandeja.
+
 ### "AI Setter – Aviso" (alert fallback)
 
 1. Create a workflow named **AI Setter – Aviso**.
@@ -578,8 +599,9 @@ that aren't about a contact (budget, errors) then reach only the Vercel logs.
 - **Only tagged contacts:** leave it off; `AI_SETTER_TAG_NEW_LEADS=true` tags new web leads, and/or
   bulk-add `ai_setter` in GHL (Contacts → select → Add Tag).
 
-In Phase 1 enrollment only lets the AI **answer** when a contact texts. It never sends a first
-message, and a contact who only calls gets nothing from it.
+In Phase 1 enrollment only lets the AI **answer** when a contact texts. The one first message it
+sends is to a brand-new contact who called and didn't get through (the "AI Setter – Contacto nuevo"
+workflow, section 4): one bilingual text answering their own call.
 
 **Rollout:**
 1. **Shadow.** `AI_SETTER_ENABLED=true` with `AI_SETTER_DRY_RUN=true` (the default). Real

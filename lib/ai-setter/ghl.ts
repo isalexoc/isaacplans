@@ -381,6 +381,21 @@ function parseMessage(raw: unknown, fallbackConversationId: string): ThreadMessa
     attachmentKinds: attachmentKindsOf(raw.attachments),
     dateAdded,
     status: str(raw.status),
+    ...(channel === "Call" ? { call: callMetaOf(raw) } : {}),
+  };
+}
+
+/**
+ * A call's length and outcome as GHL logs them (`meta.call`): `status` is "no-answer" for a missed
+ * call and "completed" for nearly everything else, so the length is the real "did they talk" signal.
+ */
+function callMetaOf(raw: Json): { durationSeconds: number | null; status: string | null } {
+  const meta = isRecord(raw.meta) ? raw.meta : null;
+  const call = meta && isRecord(meta.call) ? meta.call : null;
+  const duration = call?.duration;
+  return {
+    durationSeconds: typeof duration === "number" && Number.isFinite(duration) && duration >= 0 ? duration : null,
+    status: call ? str(call.status) : null,
   };
 }
 

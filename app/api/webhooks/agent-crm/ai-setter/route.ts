@@ -15,8 +15,9 @@ const MAX_BODY_BYTES = 2048;
  * AI Setter poke, called by two GHL workflows:
  *   "AI Setter – Mensaje entrante": Customer Replied (SMS, WhatsApp) → Custom Webhook
  *   "AI Setter – Isaac respondió":  User Replied → Custom Webhook
+ *   "AI Setter – Contacto nuevo":   Contact Created → Custom Webhook (a new caller may get one text)
  * Auth: Authorization: Bearer <AI_SETTER_WEBHOOK_SECRET> (header only).
- * Body: {"event":"inbound"|"user_replied","contactId":"{{contact.id}}"}.
+ * Body: {"event":"inbound"|"user_replied"|"contact_created","contactId":"{{contact.id}}"}.
  *
  * The body is only a hint ("look at this contact"): the turn re-reads the contact and the thread
  * from GHL and decides everything itself. Disabled → 200 and nothing stored (no stale backlog).
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "contactId required" }, { status: 400 });
   }
   const eventRaw = body && typeof body === "object" ? (body as Record<string, unknown>).event : undefined;
-  const event = eventRaw === "user_replied" ? "user_replied" : "inbound";
+  const event = eventRaw === "user_replied" ? "user_replied" : eventRaw === "contact_created" ? "contact_created" : "inbound";
 
   const origin = req.nextUrl.origin;
   after(async () => {

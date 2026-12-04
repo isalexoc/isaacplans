@@ -29,6 +29,7 @@ import {
   incrementDailySends,
   purgeOldMessageText,
 } from "./store";
+import { NEW_CALLER_DELAY_SECONDS, NEW_CALLER_RETRY_SECONDS, runNewCaller } from "./new-caller";
 import { runTurn } from "./turn";
 import type { AiSetterLogger, AiSetterPorts, QueuePort, TurnReason } from "./types";
 
@@ -56,7 +57,8 @@ type QueueJob =
   | { kind: "turn"; contactId: string; runId: string; retry?: number; reason?: TurnReason }
   | { kind: "send"; messageId: string }
   | { kind: "verify_send"; messageId: string }
-  | { kind: "call_now_timeout"; contactId: string; requestedAt: string };
+  | { kind: "call_now_timeout"; contactId: string; requestedAt: string }
+  | { kind: "new_caller"; contactId: string; attempt: number };
 
 function clampDelay(seconds: number): number {
   return Math.max(0, Math.min(MAX_DELAY_SECONDS, Math.round(seconds)));
@@ -82,6 +84,18 @@ export function createQueuePort(requestOrigin?: string): QueuePort {
     publishCallNowTimeout: (contactId, requestedAtIso, delaySeconds) =>
       publish({ kind: "call_now_timeout", contactId, requestedAt: requestedAtIso }, delaySeconds),
   };
+}
+
+/** The "new caller" check is its own job (no turn): published from the webhook, then on retry. */
+async function publishNewCaller(contactId: string, attempt: number, delaySeconds: number, requestOrigin: string): Promise<boolean> {
+  const id = await publishJob({
+    path: AI_SETTER_QUEUE_PATH,
+    body: { kind: "new_caller", contactId, attempt },
+    delaySeconds: clampDelay(delaySeconds),
+    retries: 3,
+    requestOrigin,
+  });
+  return Boolean(id);
 }
 
 /**
@@ -123,7 +137,7 @@ export function buildPorts(
  */
 export async function handleWebhookPoke(
   contactId: string,
-  event: "inbound" | "user_replied",
+  event: "inbound" | "user_replied" | "contact_created",
   requestOrigin: string
 ): Promise<{ queued: boolean; reason: string }> {
   const config = getAiSetterConfig();
@@ -141,6 +155,12 @@ export async function handleWebhookPoke(
     return { queued: false, reason: "rate_limited" };
   }
   await aiSetterStore.recordEvent(contactId, "webhook", { event });
+  if (event === "contact_created") {
+    // No turn: a few minutes from now, check whether a new caller should get the first text.
+    const ok = await publishNewCaller(contactId, 0, NEW_CALLER_DELAY_SECONDS, requestOrigin);
+    if (!ok) log.error("Could not publish the new-caller check", { contactId });
+    return { queued: ok, reason: ok ? "new_caller_scheduled" : "publish_failed" };
+  }
   const { armed, runId } = await aiSetterStore.armTurn(contactId, now);
   if (!armed || !runId) return { queued: false, reason: "in_flight" };
   const queue = createQueuePort(requestOrigin);
@@ -172,6 +192,11 @@ function parseJob(body: unknown): QueueJob | null {
       const contactId = s("contactId");
       const requestedAt = s("requestedAt");
       return contactId && requestedAt ? { kind: "call_now_timeout", contactId, requestedAt } : null;
+    }
+    case "new_caller": {
+      const contactId = s("contactId");
+      const attempt = typeof b.attempt === "number" && b.attempt >= 0 && b.attempt < 10 ? b.attempt : 0;
+      return contactId ? { kind: "new_caller", contactId, attempt } : null;
     }
     default:
       return null;
@@ -211,6 +236,12 @@ export async function processQueueJob(body: unknown, requestOrigin: string): Pro
       }
       case "call_now_timeout": {
         const result = await runCallNowTimeout(job.contactId, job.requestedAt, ports);
+        return { status: 200, result };
+      }
+      case "new_caller": {
+        const result = await runNewCaller(job.contactId, job.attempt, ports);
+        if (result.kind === "retry") await publishNewCaller(job.contactId, job.attempt + 1, NEW_CALLER_RETRY_SECONDS, requestOrigin);
+        ports.log.info("New caller", { contactId: job.contactId, attempt: job.attempt, kind: result.kind, reason: result.reason });
         return { status: 200, result };
       }
     }

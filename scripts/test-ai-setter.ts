@@ -118,6 +118,7 @@ import {
 } from "../lib/ai-setter/templates";
 import { clip, detectMessageLanguage, maskForModel, toE164Nanp } from "../lib/ai-setter/text-utils";
 import { MODEL_TEMPLATE_IDS, TOOL_DEFS, createToolExecutor, newToolState, type ToolContext } from "../lib/ai-setter/tools";
+import { isMissedOrShortCall, runNewCaller } from "../lib/ai-setter/new-caller";
 import { allowedLinks, runTurn, templateVars, type TurnResult } from "../lib/ai-setter/turn";
 import type {
   AiSetterPorts,
@@ -247,6 +248,7 @@ function tmsg(p: Partial<ThreadMessage> & Pick<ThreadMessage, "direction" | "dat
     status: p.status ?? null,
     direction: p.direction,
     fromNumber: p.fromNumber ?? null,
+    ...(p.call ? { call: p.call } : {}),
   };
 }
 
@@ -1119,7 +1121,7 @@ function textTests(): void {
   eq("autoFix keeps an English SMS in GSM-7", smsSegments(autoFixEnglishPunctuation("You’re all set — thanks…")).encoding, "GSM-7");
 
   section("templates: catalog, hashes, every variant");
-  eq("24 templates", TEMPLATE_IDS.length, 24);
+  eq("25 templates", TEMPLATE_IDS.length, 25);
   check(
     "isTemplateId rejects prototype keys and non-strings",
     isTemplateId("help") && !isTemplateId("__proto__") && !isTemplateId("constructor") && !isTemplateId(5) && !isTemplateId(null)
@@ -1131,7 +1133,7 @@ function textTests(): void {
     "hashes: 16 hex chars, stable, unique",
     hashes.every((h) => /^[0-9a-f]{16}$/.test(h)) && TEMPLATE_IDS.every((id, i) => templateHash(id) === hashes[i]) && new Set(hashes).size === hashes.length
   );
-  check("catalog: 24 entries × 3 variants with their hash", templateCatalog().length === 24 && templateCatalog().every((c) => c.variants.length === 3 && c.hash === templateHash(c.id)));
+  check("catalog: 25 entries × 3 variants with their hash", templateCatalog().length === 25 && templateCatalog().every((c) => c.variants.length === 3 && c.hash === templateHash(c.id)));
   const VARIANTS: Array<[Lang, Register]> = [
     ["en", "usted"],
     ["es", "usted"],
@@ -5097,6 +5099,138 @@ async function scenarioTests(): Promise<void> {
       "the next turn shows the model Isaac's edit (masked) before the turn instruction",
       content.includes("<isaac_edits") && content.includes("Le puedo marcar hoy un ratito") && content.includes("Hola [name]"),
       content.slice(-700)
+    );
+  }
+
+  section("new callers: a brand-new contact who called (missed or short) gets one bilingual text");
+  {
+    type CallOpts = {
+      duration?: number | null;
+      status?: string | null;
+      messageType?: string;
+      callAgoMin?: number;
+      contactAgoMin?: number;
+      tags?: string[];
+      now?: string;
+      auto?: "all" | "none";
+    };
+    const newCaller = (o: CallOpts = {}) => {
+      const now = o.now ?? TEST_NOW;
+      const w = new World({
+        now,
+        approve: "all",
+        auto: o.auto ?? "none",
+        env: { AI_SETTER_ENROLL_ALL: "true" },
+        contact: {
+          firstName: null,
+          state: null,
+          postalCode: null,
+          timezone: null,
+          tags: o.tags ?? ["couldn't find caller name"],
+          dateAdded: new Date(Date.parse(now) - (o.contactAgoMin ?? 6) * MIN),
+        },
+      });
+      const call = w.ghl.add(CID, {
+        direction: "inbound",
+        channel: "Call",
+        messageType: o.messageType ?? "TYPE_CALL",
+        source: null,
+        userId: null,
+        body: "",
+        attachmentKinds: [],
+        dateAdded: new Date(Date.parse(now) - (o.callAgoMin ?? 5) * MIN),
+        status: "completed",
+        fromNumber: null,
+        call: { durationSeconds: o.duration === undefined ? 8 : o.duration, status: o.status === undefined ? "completed" : o.status },
+      });
+      return { w, call };
+    };
+    {
+      const { w } = newCaller();
+      const r = await runNewCaller(CID, 0, w.ports);
+      const m = w.last();
+      check(
+        "a missed new caller → one bilingual draft in Isaac's voice (waits for his OK), Telegram card with the text, no model call",
+        r.kind === "acted" &&
+          m.templateId === "new_caller" &&
+          m.status === "draft" &&
+          m.body?.startsWith("Hi, it's Isaac Orraiz, licensed agent. Thanks for calling! How can I help you?") === true &&
+          m.body?.includes("¡Hola! Soy Isaac Orraiz, agente con licencia. ¡Gracias por llamar! ¿En qué le puedo ayudar?") === true &&
+          w.alerts("draft_ready")[0]?.preview === m.body &&
+          w.llm.sessions.length === 0 &&
+          w.queue.of("send").length === 0 &&
+          m.notBefore === null,
+        { r, body: m?.body }
+      );
+      const again = await runNewCaller(CID, 0, w.ports);
+      check("…and only once (a second check finds the AI already wrote)", again.kind === "skipped" && again.reason === "already_texted", again);
+      await w.approve(m.id);
+      const sent = await w.sendPending();
+      check("…Isaac's OK sends it", sent[0]?.kind === "sent", sent);
+    }
+    {
+      const { w } = newCaller({ auto: "all" });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("with new_caller switched to automatic it is queued right away", r.kind === "acted" && w.last().status === "approved" && w.queue.of("send").length === 1, r);
+    }
+    {
+      const { w } = newCaller({ duration: null, status: "no-answer" });
+      check("'no-answer' with no length counts as missed", (await runNewCaller(CID, 0, w.ports)).kind === "acted");
+    }
+    {
+      const { w } = newCaller({ duration: 300 });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("a 5-minute call (they talked) → nothing", r.kind === "skipped" && r.reason === "answered" && w.msgs().length === 0, r);
+    }
+    {
+      const { w } = newCaller();
+      w.outbound("", { source: "app", userId: ISAAC_USER, channel: "Call", agoMs: 2 * MIN });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("Isaac already called back → nothing", r.kind === "skipped" && r.reason === "already_followed_up", r);
+    }
+    {
+      const { w } = newCaller();
+      w.say("Hola, ¿quién es?", { agoMs: 1 * MIN });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("the caller texted too → nothing here (the normal AI turn answers the text)", r.kind === "skipped" && r.reason === "caller_texted", r);
+    }
+    {
+      const { w } = newCaller({ contactAgoMin: 3 * 24 * 60 });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("an existing contact who calls is not a new caller", r.kind === "skipped" && r.reason === "not_new", r);
+    }
+    {
+      const { w } = newCaller({ tags: ["legal_shield_optin_ads"] });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("a Legal Shield contact → nothing", r.kind === "skipped" && r.reason === "not_ai_managed" && w.msgs().length === 0, r);
+    }
+    {
+      const w = new World({ env: { AI_SETTER_ENROLL_ALL: "true" }, contact: { dateAdded: new Date(Date.parse(TEST_NOW) - 5 * MIN) } });
+      w.outbound("Gracias por su interés, le escribimos pronto.", { source: "workflow", agoMs: 3 * MIN });
+      const r = await runNewCaller(CID, 0, w.ports);
+      check("a contact created by a form (activity, no inbound call) → nothing", r.kind === "skipped" && r.reason === "no_inbound_call", r);
+      const empty = new World({ env: { AI_SETTER_ENROLL_ALL: "true" }, contact: { dateAdded: new Date(Date.parse(TEST_NOW) - 5 * MIN) } });
+      const first = await runNewCaller(CID, 0, empty.ports);
+      const last = await runNewCaller(CID, 2, empty.ports);
+      check("an empty thread (call not logged yet) → look again, then give up on the last attempt", first.kind === "retry" && last.kind === "skipped", [first, last]);
+    }
+    {
+      // 11:50 PM Eastern, the call was 45 minutes ago: held until the morning.
+      const { w } = newCaller({ now: "2026-11-18T04:50:00.000Z", callAgoMin: 45, contactAgoMin: 46 });
+      const r = await runNewCaller(CID, 0, w.ports);
+      const m = w.last();
+      check(
+        "a late-night call → the text is held until the caller's window opens",
+        r.kind === "acted" && m.notBefore !== null && Date.parse(m.notBefore?.toISOString() ?? "") >= Date.parse("2026-11-18T13:00:00.000Z"),
+        { r, notBefore: m?.notBefore }
+      );
+    }
+    check(
+      "isMissedOrShortCall: voicemail, no-answer, under a minute → yes; a long completed call → no",
+      isMissedOrShortCall(tmsg({ direction: "inbound", channel: "Call", messageType: "TYPE_VOICEMAIL", dateAdded: new Date(), call: { durationSeconds: 90, status: "completed" } })) &&
+        isMissedOrShortCall(tmsg({ direction: "inbound", channel: "Call", messageType: "TYPE_CALL", dateAdded: new Date(), call: { durationSeconds: null, status: "no-answer" } })) &&
+        isMissedOrShortCall(tmsg({ direction: "inbound", channel: "Call", messageType: "TYPE_CALL", dateAdded: new Date(), call: { durationSeconds: 59, status: "completed" } })) &&
+        !isMissedOrShortCall(tmsg({ direction: "inbound", channel: "Call", messageType: "TYPE_CALL", dateAdded: new Date(), call: { durationSeconds: 60, status: "completed" } }))
     );
   }
 
