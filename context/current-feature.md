@@ -2,7 +2,29 @@
 
 ## Status
 
-In progress: **Legal Shield ad spend: what Ysmael owes for his Meta campaign** (branch
+In progress: **Impact enrollment: a card for the $79 fee, a bank account for the monthly payment** (branch
+`feature/impact-fee-card`, no migration, no GHL change, worked in the `isaacplans-impact-card` worktree because the
+main folder holds the paused newsletter fix). Isaac's ask (2026-12-05): Impact changed its enrollment rules and now
+wants two payment methods from every client: a debit or credit card for the one-time $79 enrollment fee, and a bank
+account for the monthly draft. The Health Coverage intake (`/health-alternative/intake`) took a bank account only.
+- **New step 6, "Enrollment fee" / "Cargo de inscripción"** (`enrollmentFee`, Receipt icon): name on the card, debit
+  or credit card number (Luhn-checked), expiration MM/YY (not expired), CVV (3–4), billing ZIP; all required. The
+  $79 callout moved here. The engine's card keys on purpose (validators + secure page masks key off them).
+- **Step 7, "Monthly payment" / "Pago mensual"** (the old `payment` step): unchanged questions (are you the one
+  paying? + bank name, routing, account, type, all required); new title/description. Dropped the old line "Nothing is
+  charged until your coverage is approved and you confirm" (not known to hold for the fee).
+- **Card data never reaches GHL**: no `crm` target on any card field; number + CVV `sensitive` (encrypted, masked to
+  the client). Isaac reads them from the client summary, like the bank numbers.
+- **Secure link**: new `card` group ("Tarjeta ($79 de inscripción)"); on step 6 card + bank come ticked together (one
+  link for both payment methods), on step 7 bank only.
+- Card expiration placeholder now "MM/AA" in Spanish on the agent's/client's form (was hard-coded "MM/YY").
+- **Verified**: tsc; `test:intake-autosave` 71 (14 new: step order, required card fields, Luhn/expired/CVV gate,
+  masked number passes, no card answer in the CRM payload); `test:quote-prefill` 145; headless Chrome with the
+  session API mocked through CDP (no DB/CRM): client es walks steps 1–5, is stopped on the fee step by a non-Luhn
+  number, moves on with a good card, autosave sends the card keys; agent es step bar 8 steps, panel ticks; client en
+  copy; the `/es/seguro/…` page asking for card + bank.
+
+Built (merged to main `7db0aa9`): **Legal Shield ad spend: what Ysmael owes for his Meta campaign** (branch
 `feature/legal-shield-ad-spend`, migration `0049_ad_spend`, worked in the `isaacplans-ls-ads` worktree because the
 main folder holds the paused newsletter fix). Isaac's ask (2026-12-01): he turned the Legal Shield Meta campaign
 ("11-23-26 | Legal Shield | Video Call | 11 states") back on with HIS card at 11:21 AM; from then on Ysmael pays him

@@ -1,4 +1,5 @@
 import type { IntakeField, IntakeLobConfig, IntakeOption, IntakeSection, RepeaterRow } from "@/lib/intake-core/types";
+import { passesLuhn } from "@/lib/intake-core/validation";
 import { US_STATE_OPTIONS } from "@/lib/get-covered-fast/us-states";
 import { ancillarySections } from "./_shared";
 import {
@@ -20,12 +21,12 @@ import {
  *    the applicant only. Impact confirmed no other member needs one;
  *  - a start date that can only be the 1st of a month, and a payment day from 1 to 28, checked
  *    against each other (see impact-schedule.ts);
- *  - the one-time $79 enrollment fee, stated before the client gives payment details;
- *  - a bank account as the only way to pay (Impact takes no cards).
+ *  - two payment methods, both required (Impact's rule since December 2026): a debit or credit
+ *    card for the one-time $79 enrollment fee, and a bank account for the monthly payment.
  *
- * Steps run About you → Who else → Address → Coverage → Your ID (SSN/ITIN + photo ID) → Payment,
- * and the numbers on the last two can come in through a secure link the client fills on their own
- * phone (`secureCapture`).
+ * Steps run About you → Who else → Address → Coverage → Your ID (SSN/ITIN + photo ID) →
+ * Enrollment fee (card) → Monthly payment (bank), and the numbers on the last three can come in
+ * through a secure link the client fills on their own phone (`secureCapture`).
  *
  * The new applicant answers are not CRM fields. Isaac keeps Impact data out of new GHL custom
  * fields, and he reads these from the client summary when he enrolls. An added person's answers
@@ -307,38 +308,108 @@ function documents(section: IntakeSection, ssn: IntakeField): IntakeSection {
   };
 }
 
-/** The bank questions, which become the whole payment method. */
+/**
+ * The card that pays the one-time $79 enrollment fee, a step of its own just before the monthly
+ * payment. Impact asks for two payment methods since December 2026, a card for the fee and a bank
+ * account for the monthly payment, and two steps keep a client from typing one where the other
+ * belongs.
+ *
+ * Every answer is required. The keys are the engine's card keys on purpose: its validators (and
+ * the secure page's input masks) key off them. No `crm` target on any of them: card data stays in
+ * the intake record, never a GHL field. The number and the CVV are `sensitive` (encrypted at rest,
+ * masked to the client); the number must also pass the Luhn check.
+ */
+const enrollmentFee: IntakeSection = {
+  key: "enrollmentFee",
+  titleEn: "Enrollment fee",
+  titleEs: "Cargo de inscripción",
+  descriptionEn:
+    "A debit or credit card for the one-time $79 enrollment fee. Your monthly payment comes from a bank account, on the next step.",
+  descriptionEs:
+    "Una tarjeta de débito o crédito para el cargo único de inscripción de $79. Su pago mensual sale de una cuenta bancaria, en el siguiente paso.",
+  callout: {
+    tone: "info",
+    titleEn: "One-time $79 enrollment fee",
+    titleEs: "Cargo único de inscripción de $79",
+    bodyEn:
+      "New Impact members pay a one-time $79 enrollment fee on top of the monthly payment. It's paid once per family, " +
+      "not per person, and never again, even if you add family members later.",
+    bodyEs:
+      "Los miembros nuevos de Impact pagan un cargo único de inscripción de $79, además del pago mensual. Se paga una " +
+      "sola vez por familia, no por persona, y nunca más, aunque agregue familiares después.",
+  },
+  fields: [
+    { key: "cardholderName", labelEn: "Name on the card", labelEs: "Nombre en la tarjeta", type: "text", required: true },
+    {
+      key: "cardNumber",
+      labelEn: "Debit or credit card number",
+      labelEs: "Número de la tarjeta de débito o crédito",
+      type: "text",
+      required: true,
+      sensitive: true,
+      digitsOnly: true,
+      maxLength: 19,
+      isValid: (value) => passesLuhn(value),
+      helpEn: "Encrypted, and never shown back to you in full.",
+      helpEs: "Se guarda encriptado y nunca se le muestra completo.",
+    },
+    {
+      key: "cardExpiration",
+      labelEn: "Expiration (MM/YY)",
+      labelEs: "Vencimiento (MM/AA)",
+      type: "text",
+      required: true,
+      maxLength: 5,
+    },
+    {
+      key: "cardCvv",
+      labelEn: "Security code (CVV)",
+      labelEs: "Código de seguridad (CVV)",
+      type: "text",
+      required: true,
+      sensitive: true,
+      digitsOnly: true,
+      maxLength: 4,
+      helpEn: "The 3 digits on the back of the card (4 on the front of an American Express).",
+      helpEs: "Los 3 dígitos al reverso de la tarjeta (4 al frente de una American Express).",
+    },
+    {
+      key: "cardBillingZip",
+      labelEn: "Billing ZIP code",
+      labelEs: "Código postal de facturación",
+      type: "zip",
+      required: true,
+      digitsOnly: true,
+      maxLength: 5,
+      helpEn: "The ZIP code of the address where the card's statements arrive.",
+      helpEs: "El código postal de la dirección donde le llegan los estados de cuenta de la tarjeta.",
+    },
+  ],
+};
+
+/** The bank questions, which become the whole monthly payment method. */
 const BANK_FIELD_KEYS = ["bankName", "routingNumber", "accountNumber", "accountType"];
 
 /**
- * Bank account only: Impact drafts the monthly share from a bank account and takes no cards, so
- * "How would you like to pay?" and every card question are gone, and the bank details stop hiding
- * behind a "Bank draft" answer and become required. The $79 fee is said up front here too.
+ * The monthly payment, from a bank account. "How would you like to pay?" and the shared step's
+ * card questions are gone (the card has its own step, above), and the bank details stop hiding
+ * behind a "Bank draft" answer and become required. "Are you the one paying?" stays here: it is
+ * about the account the payment is drafted from.
  */
 function payment(section: IntakeSection): IntakeSection {
   return {
     ...section,
-    descriptionEn:
-      "Impact takes payments from a bank account only. Nothing is charged until your coverage is approved and you confirm.",
+    titleEn: "Monthly payment",
+    titleEs: "Pago mensual",
+    descriptionEn: "The bank account your monthly payment comes from, on the day you chose. Your numbers are stored encrypted.",
     descriptionEs:
-      "Impact solo acepta pagos desde una cuenta bancaria. No se cobra nada hasta que su cobertura sea aprobada y usted confirme.",
+      "La cuenta bancaria de la que sale su pago mensual, el día que usted eligió. Sus números se guardan encriptados.",
     fields: section.fields.flatMap((field): IntakeField[] => {
       if (BANK_FIELD_KEYS.includes(field.key)) return [{ ...field, showIf: undefined, required: true }];
       const gatedByMethod = [field.showIf ?? []].flat().some((c) => c.field === "paymentMethod");
       if (field.key === "paymentMethod" || gatedByMethod) return [];
       return [field];
     }),
-    callout: {
-      tone: "info",
-      titleEn: "One-time $79 enrollment fee",
-      titleEs: "Cargo único de inscripción de $79",
-      bodyEn:
-        "New Impact members pay a one-time $79 enrollment fee on top of the monthly payment. It's paid once per family, " +
-        "not per person, and never again, even if you add family members later.",
-      bodyEs:
-        "Los miembros nuevos de Impact pagan un cargo único de inscripción de $79, además del pago mensual. Se paga una " +
-        "sola vez por familia, no por persona, y nunca más, aunque agregue familiares después.",
-    },
   };
 }
 
@@ -367,13 +438,14 @@ const RESHAPE: Record<string, (section: IntakeSection) => IntakeSection> = {
 
 /**
  * Isaac's step order. Who else is covered comes right after the applicant, while the family is
- * the topic, and the address after that; the numbers wait until step 5.
+ * the topic, and the address after that; the numbers wait until step 5. The fee's card comes
+ * before the monthly bank account, the order Impact asks for them.
  */
-const STEP_ORDER = ["personal", "dependents", "residence", "coverage", "documents", "payment", "agent"];
+const STEP_ORDER = ["personal", "dependents", "residence", "coverage", "documents", "enrollmentFee", "payment", "agent"];
 
-const sections = base
-  .map((section) => RESHAPE[section.key]?.(section) ?? section)
-  .sort((a, b) => STEP_ORDER.indexOf(a.key) - STEP_ORDER.indexOf(b.key));
+const sections = [...base.map((section) => RESHAPE[section.key]?.(section) ?? section), enrollmentFee].sort(
+  (a, b) => STEP_ORDER.indexOf(a.key) - STEP_ORDER.indexOf(b.key)
+);
 
 export const healthAlternativeIntake: IntakeLobConfig = {
   lob: "health-alternative",
@@ -408,13 +480,21 @@ export const healthAlternativeIntake: IntakeLobConfig = {
         sections: ["documents"],
       },
       {
+        key: "card",
+        labelEn: "Card ($79 fee)",
+        labelEs: "Tarjeta ($79 de inscripción)",
+        fieldKeys: ["cardholderName", "cardNumber", "cardExpiration", "cardCvv", "cardBillingZip"],
+        sections: ["enrollmentFee"],
+      },
+      {
         key: "bank",
         labelEn: "Bank account",
         labelEs: "Cuenta bancaria",
         // Account type rides with the numbers: routing + account without checking/savings isn't a
         // draftable instruction. The bank name is filled from the routing number on arrival.
         fieldKeys: ["routingNumber", "accountNumber", "accountType"],
-        sections: ["payment"],
+        // Ticked on the card's step too, so one link can carry both payment methods.
+        sections: ["enrollmentFee", "payment"],
       },
     ],
   },
