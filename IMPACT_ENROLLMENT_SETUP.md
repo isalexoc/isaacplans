@@ -303,16 +303,22 @@ Don't have a doctor? Email CareNavigator@AMPS.com with the type of doctor and yo
 - **The dialog says a workflow or the password is "not connected yet".** Set the env var in Vercel
   and redeploy. Env changes only apply to new deployments.
 
-## Secure link for SSN/ITIN, ID number and bank details
+## Secure link for SSN/ITIN, ID number, card and bank details
 
-On the Health Coverage intake, the agent's view of **step 5 (Your ID)** and **step 6 (Payment)**
-has a panel: *"Client would rather not say it out loud?"*. Tick what to ask for (SSN or ITIN, ID
-number, bank account), press **Create secure link**, then **Copy link** or **Send by text**. The
-client opens `isaacplans.com/es/seguro/…` (or `/en/secure/…`) on their phone, types the numbers,
-and the agent's form shows only the last 4 digits. The link works once and stops working when the
-intake is completed. A note lands on the contact when the numbers arrive. The SSN/ITIN and ID number
-need their type picked first ("Which number will you use?", "Type of ID"), so the page can say which
-number it wants.
+Impact asks for two payment methods (since December 2026): a debit or credit card for the one-time
+$79 enrollment fee (**step 6, Enrollment fee**) and a bank account for the monthly payment
+(**step 7, Monthly payment**). Both are required. Card details stay in the encrypted intake record,
+never in a GHL field.
+
+On the Health Coverage intake, the agent's view of **step 5 (Your ID)**, **step 6 (Enrollment fee)**
+and **step 7 (Monthly payment)** has a panel: *"Client would rather not say it out loud?"*. Tick what
+to ask for (SSN or ITIN, ID number, card for the $79 fee, bank account), press **Create secure
+link**, then **Copy link** or **Send by text**. On step 6 the card and the bank account come ticked
+together, so one link collects both payment methods. The client opens `isaacplans.com/es/seguro/…`
+(or `/en/secure/…`) on their phone, types the numbers, and the agent's form shows only the last 4
+digits. The link works once and stops working when the intake is completed. A note lands on the
+contact when the numbers arrive. The SSN/ITIN and ID number need their type picked first ("Which
+number will you use?", "Type of ID"), so the page can say which number it wants.
 
 One-time setup:
 

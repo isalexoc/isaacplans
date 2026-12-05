@@ -14,7 +14,7 @@
 
 import { diffIntakeData, stableJson } from "../lib/intake-core/diff";
 import { planIntakePatch, withoutUnchanged } from "../lib/intake-core/patch";
-import { sanitizeIntakeData } from "../lib/intake-core/schema";
+import { sanitizeIntakeData, sectionMissingFields } from "../lib/intake-core/schema";
 import { fieldByKey, sensitiveRowKeys, sensitiveScalarKeys } from "../lib/intake-core/fields";
 import { healthAlternativeIntake } from "../lib/intake-configs/health-alternative";
 import { buildCrmPayloadFromData } from "../lib/intake-core/crm-payload";
@@ -59,11 +59,53 @@ console.log("\nThe config under test");
   const rows = sensitiveRowKeys(sections);
   check("SSN is a sensitive scalar", scalars.includes("ssn"), scalars.join(","));
   check("bank numbers are sensitive scalars", scalars.includes("routingNumber") && scalars.includes("accountNumber"));
+  check("the card number and CVV are sensitive scalars", scalars.includes("cardNumber") && scalars.includes("cardCvv"));
+  const order = sections.map((s) => s.key).join(",");
+  check(
+    "the fee's card step comes right before the monthly bank step",
+    order === "personal,dependents,residence,coverage,documents,enrollmentFee,payment,agent",
+    order
+  );
+  const fieldsOf = (key: string) => sections.find((s) => s.key === key)?.fields.map((f) => f.key) ?? [];
+  check(
+    "every card answer is required, on the fee step",
+    ["cardholderName", "cardNumber", "cardExpiration", "cardCvv", "cardBillingZip"].every((k) =>
+      sections.find((s) => s.key === "enrollmentFee")?.fields.some((f) => f.key === k && f.required && !f.showIf)
+    ),
+    fieldsOf("enrollmentFee").join(",")
+  );
+  check(
+    "the monthly step asks for the bank only (no method question, no card)",
+    !fieldsOf("payment").some((k) => k === "paymentMethod" || k.startsWith("card")) &&
+      ["bankName", "routingNumber", "accountNumber", "accountType"].every((k) =>
+        sections.find((s) => s.key === "payment")?.fields.some((f) => f.key === k && f.required && !f.showIf)
+      ),
+    fieldsOf("payment").join(",")
+  );
   check(
     "each added person's SSN is a sensitive row field",
     rows.some(([repeater, subs]) => repeater === "dependents" && subs.includes("ssn")),
     JSON.stringify(rows)
   );
+}
+
+console.log("\nThe fee's card step gate");
+{
+  const feeStep = sections.find((s) => s.key === "enrollmentFee");
+  const good: IntakeData = {
+    cardholderName: "Ana M Ruiz",
+    cardNumber: "4111111111111111",
+    cardExpiration: "08/39",
+    cardCvv: "737",
+    cardBillingZip: "33101",
+  };
+  const missing = (data: IntakeData) => (feeStep ? sectionMissingFields(feeStep, data) : ["no step"]);
+  check("a good card passes the step", missing(good).length === 0, missing(good).join(","));
+  check("an empty step names all five answers", missing({}).length === 5, missing({}).join(","));
+  check("a number that fails the Luhn check is stopped", missing({ ...good, cardNumber: "4111111111111112" }).includes("cardNumber"));
+  check("an expired card is stopped", missing({ ...good, cardExpiration: "01/20" }).includes("cardExpiration"));
+  check("a 2-digit CVV is stopped", missing({ ...good, cardCvv: "73" }).includes("cardCvv"));
+  check("a masked number coming back to the client still passes", missing({ ...good, cardNumber: "•••••1111" }).length === 0);
 }
 
 console.log("\ndiffIntakeData");
@@ -336,6 +378,11 @@ console.log("\nNo SSN, card or bank number ever reaches the CRM");
     routingNumber: "021000021",
     accountNumber: "000123456789",
     accountType: "Checking",
+    cardholderName: "Ana M Ruiz",
+    cardNumber: "4111111111111111",
+    cardExpiration: "08/29",
+    cardCvv: "737",
+    cardBillingZip: "33101",
     hasDependents: "yes",
     dependents: [{ firstName: "Leo", lastName: "Ruiz", relationship: "Son", idType: "SSN", ssn: "987654321" }],
   };
@@ -343,6 +390,11 @@ console.log("\nNo SSN, card or bank number ever reaches the CRM");
   const values = payload.customFields.map((f) => String(f.field_value)).join("\n");
   check("the applicant's SSN is never a custom field", !payload.customFields.some((f) => f.id === "id-ha_ssn"));
   check("bank numbers are never custom fields", !/021000021|000123456789/.test(values), values);
+  check(
+    "no card answer is ever a custom field (number, CVV, expiration, name, ZIP)",
+    !/4111111111111111|737|08\/29|Ana M Ruiz|33101/.test(values) && !payload.customFields.some((f) => /card/.test(f.id)),
+    values
+  );
   check("a dependent's SSN is blanked inside the row text", !/987654321/.test(values), values);
   check("the dependent row itself still syncs", /Leo Ruiz/.test(values), values);
   check("non-sensitive answers still sync (bank name)", values.includes("Chase"), values);

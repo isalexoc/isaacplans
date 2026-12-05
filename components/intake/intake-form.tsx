@@ -28,6 +28,7 @@ import {
   DollarSign,
   Users,
   CreditCard,
+  Receipt,
   Stethoscope,
   StickyNote,
   Info,
@@ -189,6 +190,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   health: Stethoscope,
   beneficiaries: DollarSign,
   documents: FileText,
+  enrollmentFee: Receipt,
   payment: CreditCard,
   agent: StickyNote,
 };
@@ -1434,7 +1436,7 @@ function FieldInput({
           inputMode="numeric"
           autoComplete="off"
           value={formatCardExpiration(value)}
-          placeholder="MM/YY"
+          placeholder={locale === "es" ? "MM/AA" : "MM/YY"}
           disabled={disabled}
           onChange={(e) => onChange(formatCardExpiration(e.target.value))}
           onBlur={(e) => onBlur(e.target.value)}
