@@ -294,7 +294,7 @@ async function makeScene(
       if (e instanceof GeminiRefusedError) {
         lastProblem = `refused by the video model's safety filter: ${e.message.slice(0, 160)}`;
         const rw = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-          `The video model refused a scene prompt. Suggest how to rewrite the scene so it passes while keeping the story beat (one sentence of concrete changes in prompt_fix). Known triggers: ${VIDEO_MODEL_RULES}`,
+          `The video model refused a scene prompt. Suggest how to rewrite the scene's description so it passes while keeping the story beat: one sentence of concrete changes to the setting, action, ages or wording around the dialogue in prompt_fix (for example making every adult's age explicit, calmer action, no crying). Never change the spoken lines: they are checked word for word. Known triggers: ${VIDEO_MODEL_RULES}`,
           VISUAL_SCHEMA, `Scene: ${JSON.stringify(sc)}\nRefusal: ${e.message.slice(0, 400)}`, "low");
         spend.add("claude rewrite", rw.usd);
         fix = rw.data.prompt_fix;
