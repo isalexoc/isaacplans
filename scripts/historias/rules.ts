@@ -20,7 +20,7 @@ Insurance advertising rules (Isaac is a licensed life insurance agent; every pos
 
 export const VIDEO_MODEL_RULES = `
 How the video model (Gemini Omni) behaves — write scenes it can actually make:
-- Each generated scene is one continuous shot (or, for b-roll, a montage with hard cuts) of 4–15 seconds, vertical 9:16, with native Spanish dialogue and lip-sync. A scene may be extended once (same shot continues) up to 30 s total.
+- Each generated scene is one continuous shot (or, for b-roll, a montage with hard cuts) of 4–15 seconds, vertical 9:16, with native Spanish dialogue and lip-sync. A scene may be extended once (the same shot continues) by 4–10 more seconds; Omni refuses longer extensions.
 - Speech budget: at most 2.2 spoken words per second of scene, minus one second for the start (e.g. 8 s → ≤ 15 words, 12 s → ≤ 24 words, 15 s → ≤ 30 words). More words get cut off or garbled; far fewer leave gibberish in the gaps.
 - Write numbers in words ("treinta y cinco"), never digits. Avoid acronyms. Short sentences. One speaker at a time; at most 3 lines per scene.
 - Nothing is ever written on screen: no captions, titles, signs with words, phone screens or laptop screens facing the camera, documents with legible text.
