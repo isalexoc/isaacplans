@@ -37,6 +37,7 @@ import {
   Scale,
   Wallet,
   BatteryCharging,
+  Clapperboard,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -97,6 +98,12 @@ const OPERATIONS_TOOLS: ToolCard[] = [
     description: "Saldo de cada herramienta de IA (ElevenLabs, Gemini, HeyGen, OpenAI, Claude, Cloudinary…) y cuándo recargar.",
     href: "/es/admin/ai-credits",
     icon: BatteryCharging,
+  },
+  {
+    title: "Historias IUL",
+    description: "La serie diaria de videos: episodios hechos y por salir, cuánto cuesta cada uno, hasta cuándo alcanzan Gemini y Claude, y el botón de pausa.",
+    href: "/es/admin/historias",
+    icon: Clapperboard,
   },
   {
     title: "Held Website Leads",
