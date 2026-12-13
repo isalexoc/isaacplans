@@ -65,6 +65,7 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
   const number = resume?.number ?? nextNumber(st);
   const airDate = resume?.airDate && resume.airDate >= todayNY() ? resume.airDate : nextAirDate();
   const spend = new Spend(MAX_USD_PER_EPISODE);
+  if (resume?.costUsd) spend.add("earlier runs of this episode", resume.costUsd); // cumulative, and counts toward the cap
   log(`Ep${String(number).padStart(2, "0")}: ${resume ? "resuming" : "planning"} for ${airDate}`);
   let rec: EpisodeRecord | null = null;
   try {

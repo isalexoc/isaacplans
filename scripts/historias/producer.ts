@@ -239,8 +239,12 @@ async function makeScene(
   const mode = hasChild && sc.mode === "first_frame" ? "reference" : sc.mode;
   let fix = "";
   let lastProblem = "";
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  let generated = 0;
+  // Takes already paid for (an earlier run of this episode) are judged again first; only new generations count.
+  for (let attempt = 1; generated < 3 && attempt <= 12; attempt++) {
     const name = `${sc.key}_t${attempt}`;
+    const prior = sc.extension.used ? `${gen}/${name}_ext.mp4` : `${gen}/${name}.mp4`;
+    const reuse = existsSync(prior);
     let images: string[] = [];
     let preamble = "";
     if (mode === "first_frame") {
@@ -259,6 +263,12 @@ async function makeScene(
     const prompt = scenePrompt(sc, people, cast, preamble, sc.lines, sc.duration) + (fix ? ` Important: ${fix}` : "");
     let clip: string, ids: string[] = [], dur: number;
     try {
+      if (reuse) {
+        clip = prior;
+        dur = (await probe(clip)).dur;
+        log(`  ${name}: judging the take from an earlier run`);
+      } else {
+      generated++;
       charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * sc.duration);
       const r1 = await omniGenerate({ name, prompt, duration: sc.duration, images, resolution: "1080p" }, gen);
       clip = r1.path; ids = [r1.interactionId];
@@ -270,6 +280,7 @@ async function makeScene(
         clip = r2.path; ids.push(r2.interactionId);
       }
       dur = (await probe(clip)).dur;
+      }
     } catch (e) {
       if (e instanceof GeminiRefusedError) {
         lastProblem = `refused by the video model's safety filter: ${e.message.slice(0, 160)}`;
@@ -306,9 +317,9 @@ async function makeScene(
     const sheet = await contactSheet(clip, times, `${qaDir}/${name}_sheet.jpg`, 4, 260);
     const refBlocks = adults.flatMap((c) => [{ type: "text" as const, text: `Reference for ${c.name}:` }, imageBlock(portraits.get(c.key)!)]);
     const v = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for real problems: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; the wrong number of people; a character who clearly doesn't match their reference; a child shown in an inappropriate way; a setting or action that contradicts the description; glitches or melting. Small imperfections are fine. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
+      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who clearly doesn't match their reference or turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
       VISUAL_SCHEMA,
-      [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
+      [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.extension.used ? ` Then the same shot continues: ${sc.extension.action}` : ""}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
       "low");
     spend.add(`claude check ${name}`, v.usd);
     if (!v.data.ok) {
