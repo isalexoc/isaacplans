@@ -262,14 +262,22 @@ async function makeScene(
         log(`  ${name}: judging the take from an earlier run`);
       } else {
       generated++;
-      charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * sc.duration);
-      const r1 = await omniGenerate({ name, prompt, duration: sc.duration, images, resolution: "1080p" }, gen);
+      // A base take already paid for (its extension failed) is reused: only the extension is generated again.
+      const baseDone = sc.extension.used && existsSync(`${gen}/${name}.mp4`) && existsSync(`${gen}/${name}.response.json`);
+      const baseId = baseDone ? (JSON.parse(readFileSync(`${gen}/${name}.response.json`, "utf8")) as { id?: string }).id : undefined;
+      let r1: { path: string; interactionId: string };
+      if (baseId) { r1 = { path: `${gen}/${name}.mp4`, interactionId: baseId }; log(`  ${name}: reusing the paid base take, extending it`); }
+      else {
+        charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * sc.duration);
+        r1 = await omniGenerate({ name, prompt, duration: sc.duration, images, resolution: "1080p" }, gen);
+      }
       clip = r1.path; ids = [r1.interactionId];
       if (sc.extension.used) {
-        charge(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * sc.extension.duration);
+        const extSec = Math.min(10, sc.extension.duration);
+        charge(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * extSec);
         const ext = `Extend this video. Continue the same single shot seamlessly with no cut: the same people, place, light and voices. ${sc.extension.action} ` +
           linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.`;
-        const r2 = await omniGenerate({ name: `${name}_ext`, prompt: ext, duration: sc.extension.duration, previous: r1.interactionId, resolution: "1080p" }, gen);
+        const r2 = await omniGenerate({ name: `${name}_ext`, prompt: ext, duration: extSec, previous: r1.interactionId, resolution: "1080p" }, gen);
         clip = r2.path; ids.push(r2.interactionId);
       }
       dur = (await probe(clip)).dur;
