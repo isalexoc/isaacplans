@@ -71,6 +71,21 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
       charge(`portrait ${k} (redo)`, IMAGE_USD);
       await imageGenerate(`Photorealistic vertical portrait photograph, phone camera, soft natural light: ${describe(c)}. Upper body, facing the camera, plain blurred home background. One person only. No text. Avoid: ${prob}`, [], portraits.get(k)!, "3:4");
     }
+    // The text and the portrait must describe the same person: when they disagree (Ep03: "black hair" vs a
+    // graying portrait) the video model follows one in some scenes and the other in others. Rewrite each
+    // adult's look from the portrait, once per episode (saved in plan.json, so a resume keeps it).
+    if (!(plan as Plan & { looksFromPortraits?: boolean }).looksFromPortraits) {
+      const keys = [...portraits.keys()];
+      const looks = await askOnce<{ looks: { key: string; look: string }[] }>(
+        "You write casting descriptions that must match reference photos exactly. For each person, rewrite the description so it states what the photo shows: apparent age, hair color and how gray it is, hairstyle, skin tone, build, face, glasses, jewelry and the clothes visible. Keep wardrobe items from the original that the photo cannot show (shoes, trousers), and keep the phrase about the outfit staying identical. One English paragraph each, same style as the original.",
+        obj({ looks: { type: "array", items: obj({ key: { type: "string" }, look: { type: "string" } }) } }),
+        [...keys.flatMap((k) => [{ type: "text" as const, text: `${k} (original): ${cast.get(k)!.look}` }, imageBlock(portraits.get(k)!)]), { type: "text", text: "Return the rewritten looks." }],
+        "low");
+      spend.add("claude looks from portraits", looks.usd);
+      for (const l of looks.data.looks) { const c = cast.get(l.key); if (c && l.look.trim()) c.look = l.look.trim(); }
+      (plan as Plan & { looksFromPortraits?: boolean }).looksFromPortraits = true;
+      writeJson(`${folder}/plan.json`, plan);
+    }
   }
 
   // ── 2. scenes ─────────────────────────────────────────────────────────────
@@ -332,7 +347,7 @@ async function makeScene(
     const sheet = await contactSheet(clip, times, `${qaDir}/${name}_sheet.jpg`, 4, 260);
     const refBlocks = adults.flatMap((c) => [{ type: "text" as const, text: `Reference for ${c.name}:` }, imageBlock(portraits.get(c.key)!)]);
     const v = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who clearly doesn't match their reference or turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
+      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who doesn't look like the same actor as their reference (compare apparent age, hair color and how gray it is, face shape and skin tone: a viewer must believe it is the same person across the whole episode) or who turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
       VISUAL_SCHEMA,
       [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.extension.used ? ` Then the same shot continues: ${sc.extension.action}` : ""}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
       "low");
