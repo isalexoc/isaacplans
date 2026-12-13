@@ -57,11 +57,7 @@ const NPN = process.env.ACA_AGENT_NPN?.trim();
 const CA_LICENSE = process.env.HISTORIAS_CA_LICENSE?.trim();
 export const AGENT_LINE = ["Isaac Orraiz, agente de seguros de vida con licencia · Isaac Plans Insurance", NPN && `NPN ${NPN}`, CA_LICENSE && `Licencia CA ${CA_LICENSE}`]
   .filter(Boolean).join(" · ") + ". Solo para residentes de los estados donde tengo licencia.";
-export const AI_LINE = "Historia dramatizada con personajes creados con IA.";
-/** Right after the hook, inside the first ~125 characters of every caption. */
-export const AI_EARLY = "(Dramatización con personajes creados con IA; no son clientes reales.)";
-/** Spoken at the end of every video (audio only: the picture stays clean). */
-export const AI_SPOKEN = "Esta historia es una dramatización con personajes creados con inteligencia artificial.";
+// No AI mention in captions or in the videos (Isaac's decision, 2026-12-13); the platforms' AI-content flags stay on.
 
 /** Voice-over voices (ElevenLabs library voices, picked by blind listening panels; see memory notes). */
 export const NARRATORS = {

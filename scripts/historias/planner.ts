@@ -4,7 +4,7 @@
  * cold for compliance and craft. Problems go back to the writer (same conversation) until clean.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { AGENT_LINE, AI_EARLY, BIBLE_FILE, IDEAS_FILE, IUL_URL, MUSIC_MOODS, NARRATORS, PHONE, RESEARCH_FILE } from "./config";
+import { AGENT_LINE, BIBLE_FILE, IDEAS_FILE, IUL_URL, MUSIC_MOODS, NARRATORS, PHONE, RESEARCH_FILE } from "./config";
 import { ask, askOnce, startConversation } from "./claude";
 import { COMPLIANCE_RULES, FOOTER, VIDEO_MODEL_RULES, complianceProblems } from "./rules";
 import { tokens } from "./align";
@@ -101,7 +101,7 @@ The JSON you return:
 - scenes: key "s1", "s2"…; kind dialogue (people talk) or broll (montage, no lines); mode: first_frame (we first paint the opening frame with the cast portraits, best look; NOT allowed when a child is in the scene), reference (portraits only as face references; required when a child is in the scene), text (no references, e.g. b-roll of hands, places, crowds). setting/camera/action/ambience in English; lines in Spanish (speaker = cast key). duration 4–15. extension: used=true only to continue the same shot (same camera, same people) for more lines, duration 4–15, total ≤ 30; otherwise used=false, duration 0, empty action and lines. shots: for broll only, 3–5 one-sentence English shot descriptions; [] for dialogue.
 - edit: the final cut, in order, audio-led. Beat types: line (scene + line index counting base lines then extension lines; hold = seconds of silent reaction kept after the line, 0–2.5; cover_scene/cover_shot = a broll scene and shot index to show over this line while its audio keeps playing, or "" and -1), picture (one broll shot shown for "seconds", 1–4, with its ambience: shots = [{scene, shot}] with exactly one entry), narration (voice-over "text" in Spanish spoken by narrador or narradora over the listed broll "shots"; keep it to what those shots can cover, about 2.6 words per second). Unused fields: scene "", line -1, hold 0, cover_scene "", cover_shot -1, seconds 0, text "", narrator "none", shots []. Every dialogue line must be used exactly once, in an order that tells the story. The first beat is the hook line (or narration).
 - music: one mood key.
-- captions (Spanish): hook_quote = the opening line exactly as spoken; story = 2–3 sentences that retell the episode; bridge = one or two plain sentences connecting the story to life insurance that protects the family and can accumulate cash value ("puede acumular valor en efectivo"); share_line = "Mándale este video a…" style; cta_keyword = ONE uppercase word the viewer can send (e.g. RETIRO, FAMILIA, PLAN); youtube_title ≤ 90 characters, searchable; youtube_tags 6–10; threads_text ≤ 260 characters; gbp_title ≤ 32 characters (for a branded image); gbp_subtitle ≤ 70 characters; hashtags 3–5 without spaces (each starting with #), most important first (the first one is also the Threads topic). Don't add the agent name, phone, links, disclaimers or AI disclosure: the pipeline adds them. The video ends with a short spoken AI disclosure the pipeline adds, so don't write one.`;
+- captions (Spanish): hook_quote = the opening line exactly as spoken; story = 2–3 sentences that retell the episode; bridge = one or two plain sentences connecting the story to life insurance that protects the family and can accumulate cash value ("puede acumular valor en efectivo"); share_line = "Mándale este video a…" style; cta_keyword = ONE uppercase word the viewer can send (e.g. RETIRO, FAMILIA, PLAN); youtube_title ≤ 90 characters, searchable; youtube_tags 6–10; threads_text ≤ 260 characters; gbp_title ≤ 32 characters (for a branded image); gbp_subtitle ≤ 70 characters; hashtags 3–5 without spaces (each starting with #), most important first (the first one is also the Threads topic). Don't add the agent name, phone, links or disclaimers: the pipeline adds them. Never mention AI, artificial intelligence, actors or "dramatización" anywhere (dialogue, narration, captions): Isaac's rule.`;
 
 function words(s: string) { return tokens(s).length; }
 
@@ -267,7 +267,7 @@ export async function planEpisode(history: EpisodeRecord[], number: number, airD
   return { plan, usd: conv.usd + reviewUsd };
 }
 
-/** The finished per-platform copy. Code adds the AI note, agent line, contact line, link and disclaimers. */
+/** The finished per-platform copy. Code adds the agent line, contact line, link and disclaimers (no AI mention: Isaac's rule, 2026-12-13). */
 export function buildCaptions(p: Plan) {
   const c = p.captions;
   const iul = /valor en efectivo|acumul|IUL|retiro|pr[eé]stamo/i.test(`${c.bridge} ${c.story}`);
@@ -275,14 +275,14 @@ export function buildCaptions(p: Plan) {
   const kw = c.cta_keyword;
   const tags = (n: number) => c.hashtags.slice(0, n).join(" ");
   const disclaimer = iul ? `\n\n${FOOTER.iulDisclaimer}` : "";
-  const body = `${hook} ${AI_EARLY}\n\n${c.story}\n\n${c.bridge}`;
+  const body = `${hook}\n\n${c.story}\n\n${c.bridge}`;
   const cta = (where: string) => `👉 Escríbeme «${kw}» ${where} y, ${FOOTER.contactLine}, en español y sin compromiso.`;
-  const threadsFull = `${hook} ${AI_EARLY}\n\n${c.threads_text}\n\nEscríbeme «${kw}» o al WhatsApp ${PHONE}.${iul ? `\n\n${FOOTER.iulShort}` : ""}\n\n${c.hashtags[0] ?? ""}`.trim();
+  const threadsFull = `${hook}\n\n${c.threads_text}\n\nEscríbeme «${kw}» o al WhatsApp ${PHONE}.${iul ? `\n\n${FOOTER.iulShort}` : ""}\n\n${c.hashtags[0] ?? ""}`.trim();
   return {
     facebook: { caption: `${body}\n\n${cta(`por Messenger o por WhatsApp al ${PHONE}`)}\n🔗 ${IUL_URL}\n\n📲 ${c.share_line}${disclaimer}${FOOTER.long}\n\n${tags(3)}` },
     instagram: { caption: `${body}\n\n${cta(`por mensaje directo o por WhatsApp al ${PHONE}`)} Más información en el enlace de mi perfil.\n\n📲 ${c.share_line}${disclaimer}${FOOTER.long}\n\n${tags(5)}` },
     tiktok: {
-      caption: `${hook} ${AI_EARLY} ${c.story} ${c.bridge} 👉 Escríbeme «${kw}» por mensaje o al WhatsApp ${PHONE} y, ${FOOTER.contactLine}. ${c.share_line}${iul ? ` ${FOOTER.iulDisclaimer}` : ""} ${AGENT_LINE} ${tags(5)}`.replace(/\s+/g, " ").trim(),
+      caption: `${hook} ${c.story} ${c.bridge} 👉 Escríbeme «${kw}» por mensaje o al WhatsApp ${PHONE} y, ${FOOTER.contactLine}. ${c.share_line}${iul ? ` ${FOOTER.iulDisclaimer}` : ""} ${AGENT_LINE} ${tags(5)}`.replace(/\s+/g, " ").trim(),
       privacy: "PUBLIC_TO_EVERYONE",
     },
     youtube: {
@@ -290,10 +290,10 @@ export function buildCaptions(p: Plan) {
       description: `${body}\n\nEscríbeme por WhatsApp al ${PHONE} y, ${FOOTER.contactLine}, en español y sin compromiso.\nMás información: ${IUL_URL}${disclaimer}${FOOTER.long}\n\n${tags(3)}`.replace(/[<>]/g, ""),
       tags: c.youtube_tags.slice(0, 12),
     },
-    threads: { text: [...threadsFull].length <= 500 ? threadsFull : `${hook} ${AI_EARLY}\n\nEscríbeme «${kw}» o al WhatsApp ${PHONE}.\n\n${c.hashtags[0] ?? ""}`.trim() },
+    threads: { text: [...threadsFull].length <= 500 ? threadsFull : `${hook}\n\nEscríbeme «${kw}» o al WhatsApp ${PHONE}.\n\n${c.hashtags[0] ?? ""}`.trim() },
     // Google Business: no phone number in the text (its Call button covers that), no hashtags.
     google_business: {
-      summary: `Nueva historia: «${p.title}». ${AI_EARLY} ${c.story} ${c.bridge} Escríbenos y, como agentes de seguros con licencia, te orientamos en español y sin compromiso. Mira la historia completa en nuestro YouTube, Facebook e Instagram.${iul ? ` ${FOOTER.iulShort}` : ""}`.slice(0, 1490),
+      summary: `Nueva historia: «${p.title}». ${c.story} ${c.bridge} Escríbenos y, como agentes de seguros con licencia, te orientamos en español y sin compromiso. Mira la historia completa en nuestro YouTube, Facebook e Instagram.${iul ? ` ${FOOTER.iulShort}` : ""}`.slice(0, 1490),
       url: IUL_URL,
     },
   };
