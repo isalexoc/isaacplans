@@ -21,6 +21,9 @@ import { telegram, telegramVideo } from "./notify";
 import { castIndex, loadState, nextNumber, saveCastIndex, upsertEpisode, type EpisodeRecord } from "./state";
 import { ensureDir, folderName, log, readJson, Spend, todayNY, writeJson } from "./util";
 import { postManifest } from "../social-post";
+import cloudinary from "@/config/cloudinary";
+import { heartbeat, recordSpend, remotePaused, runwayAlert, syncEpisode } from "./sync";
+import { addSpendRows, spendByEpisode } from "@/lib/historias/store";
 import type { SocialPlatform } from "@/lib/social-publishing/types";
 
 const PLATFORMS: SocialPlatform[] = ["youtube", "facebook", "instagram", "tiktok", "threads", "google_business"];
@@ -82,6 +85,7 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
     writeJson(`${folder}/plan.json`, plan);
     rec = { number, id, title: plan.title, format: plan.format, pillar: plan.pillar, hook: plan.captions.hook_quote, folder, status: "producing", createdAt: new Date().toISOString(), airDate };
     upsertEpisode(rec);
+    await syncEpisode(rec);
     log(`${tag} «${plan.title}» (~${estimateSeconds(plan).toFixed(0)}s planned): producing`);
 
     const made = await produceEpisode(plan, folder, spend);
@@ -89,6 +93,8 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
     writeManifest(folder, id, `Historias IUL · ${tag} · ${plan.title}`, plan, made.video, cover);
     rec = { ...rec, status: "ready", costUsd: Math.round(spend.total * 100) / 100 };
     upsertEpisode(rec);
+    await preUpload(folder, made.video, cover);
+    await syncEpisode(rec, { durationMs: Math.round(made.seconds * 1000) });
     markIdeaUsed(plan, tag);
     rememberCast(plan, folder, tag);
     writeJson(`${folder}/costos.json`, { total: spend.total, items: spend.items });
@@ -100,7 +106,7 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
     return true;
   } catch (e) {
     const msg = (e as Error).message;
-    if (rec) { rec = { ...rec, status: "held", note: msg, costUsd: Math.round(spend.total * 100) / 100 }; upsertEpisode(rec); writeJson(`${rec.folder}/costos.json`, { total: spend.total, items: spend.items }); }
+    if (rec) { rec = { ...rec, status: "held", note: msg, costUsd: Math.round(spend.total * 100) / 100 }; upsertEpisode(rec); writeJson(`${rec.folder}/costos.json`, { total: spend.total, items: spend.items }); await syncEpisode(rec); }
     if (e instanceof GeminiCreditsError) {
       await telegram(`⚠️ Historias IUL: Gemini se quedó sin créditos y no pude hacer el episodio de hoy. Recarga en https://aistudio.google.com/billing y mañana sigo solo. (No cambio a una herramienta peor.)`);
     } else if (e instanceof HoldError || e instanceof BudgetError) {
@@ -111,7 +117,20 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
     log(`production stopped: ${msg}`);
     if (e instanceof GeminiCreditsError) throw e;
     return false;
+  } finally {
+    await recordSpend(rec?.id ?? null, spend.items);
   }
+}
+
+/** Upload the finished video and card now (not at publish time) so /admin/historias can play them. */
+async function preUpload(folder: string, video: string, cover: string): Promise<void> {
+  const resultsPath = `${folder}/publicacion.results.json`;
+  try {
+    const results = readJson<Record<string, unknown>>(resultsPath, {});
+    const v = await cloudinary.uploader.upload(video, { resource_type: "video", folder: "social-media/organic", overwrite: false });
+    const c = await cloudinary.uploader.upload(cover, { resource_type: "image", folder: "social-media/organic", overwrite: false });
+    writeJson(resultsPath, { ...results, _media: { video: v.secure_url, cover: c.secure_url } });
+  } catch (e) { log(`  (pre-upload failed, publishing will upload instead: ${(e as Error).message.slice(0, 160)})`); }
 }
 
 function markIdeaUsed(plan: Plan, tag: string) {
@@ -140,19 +159,29 @@ async function producir(args: string[]) {
   const force = args.includes("--forzar");
   const max = Number(args.find((a) => a.startsWith("--max="))?.slice(6) ?? 2);
   if (existsSync(PAUSE_FILE) && !force) { log("paused (PAUSA.txt)"); return; }
+  if (!force && (await remotePaused())) { log("paused from the dashboard"); await heartbeat({ cmd: "producir", startedAt: new Date().toISOString(), endedAt: new Date().toISOString(), ok: true, message: "en pausa" }); return; }
+  const startedAt = new Date().toISOString();
+  await heartbeat({ cmd: "producir", startedAt });
+  let ok = true, message = "";
   await withLock(LOCK_FILE, async () => {
     for (let made = 0; made < max; made++) {
       const today = todayNY();
       const ahead = loadState().episodes.filter((e) => e.status === "ready" && (e.airDate ?? "") >= today).length;
       if (ahead >= BUFFER_TARGET && !(force && made === 0)) { log(`${ahead} episode(s) ready ahead; nothing to make`); break; }
-      const ok = await makeOne(force);
-      if (!ok) break; // a held episode stops the run: no money burned on repeats; tomorrow tries again
+      const done = await makeOne(force).catch((e) => { ok = false; message = (e as Error).message.slice(0, 200); return false; });
+      if (!done) { if (ok) message = "un episodio quedó retenido"; break; } // a held episode stops the run: no money burned on repeats
+      message = `hizo Ep${String(loadState().episodes.at(-1)?.number ?? 0).padStart(2, "0")}`;
     }
   });
+  await heartbeat({ cmd: "producir", startedAt, endedAt: new Date().toISOString(), ok, message: message || "nada que hacer" });
+  await runwayAlert();
 }
 
 async function publicar() {
   if (existsSync(PAUSE_FILE)) { log("paused (PAUSA.txt)"); return; }
+  if (await remotePaused()) { log("paused from the dashboard"); return; }
+  const startedAt = new Date().toISOString();
+  let ok = true, message = "nada para publicar";
   await withLock(`${MOTOR}/.publicando.lock`, async () => {
     const today = todayNY();
     for (const e of loadState().episodes.filter((x) => x.status === "ready" && (x.airDate ?? "9999") <= today)) {
@@ -166,7 +195,11 @@ async function publicar() {
       const { _media, ...byPlatform } = results as Record<string, any>;
       const failed = due.filter((p) => byPlatform[p]?.status !== "published");
       const allDone = PLATFORMS.every((p) => byPlatform[p]?.status === "published");
-      upsertEpisode({ ...e, results: byPlatform, status: allDone ? "published" : "ready" });
+      const updated: EpisodeRecord = { ...e, results: byPlatform, status: allDone ? "published" : "ready" };
+      upsertEpisode(updated);
+      await syncEpisode(updated);
+      message = `Ep${String(e.number).padStart(2, "0")}: ${due.length - failed.length}/${due.length} publicado(s)`;
+      if (failed.length) ok = false;
       if (failed.length) {
         await telegram(`⚠️ Historias IUL · «${e.title}»: no se pudo publicar en ${failed.map((p) => NAMES[p]).join(", ")}: ${failed.map((p) => `${NAMES[p]}: ${byPlatform[p]?.error ?? "?"}`).join(" | ").slice(0, 700)}\nLo reintento en la próxima publicación. Si dice token o permiso, reconecta la cuenta en isaacplans.com/es/admin/social-publishing/connections.`);
       }
@@ -176,6 +209,25 @@ async function publicar() {
       }
     }
   });
+  await heartbeat({ cmd: "publicar", startedAt, endedAt: new Date().toISOString(), ok, message });
+}
+
+/** Push every local episode to the dashboard (first setup, or after working offline). */
+async function sincronizar() {
+  for (const e of loadState().episodes) {
+    const qa = readJson<{ seconds?: number }>(`${e.folder}/qa.json`, {});
+    const results = readJson<{ _media?: unknown }>(`${e.folder}/publicacion.results.json`, {});
+    if (e.status === "ready" && !results._media) {
+      const m = readJson<{ video?: string; cover?: string }>(`${e.folder}/publicacion.json`, {});
+      if (m.video && m.cover) await preUpload(e.folder, `${e.folder}/${m.video}`, `${e.folder}/${m.cover}`);
+    }
+    await syncEpisode(e, { durationMs: qa.seconds ? Math.round(qa.seconds * 1000) : undefined });
+    if (!(await spendByEpisode([e.id])).has(e.id)) {
+      const c = readJson<{ items?: { what: string; usd: number }[] }>(`${e.folder}/costos.json`, {});
+      if (c.items?.length) await recordSpend(e.id, c.items);
+    }
+    log(`synced Ep${String(e.number).padStart(2, "0")} (${e.status})`);
+  }
 }
 
 async function planear() {
@@ -201,6 +253,14 @@ async function main() {
   else if (cmd === "publicar") await publicar();
   else if (cmd === "planear") await planear();
   else if (cmd === "estado") estado();
+  else if (cmd === "sincronizar") await sincronizar();
+  else if (cmd === "costo-estimado") {
+    // pnpm historias costo-estimado <episodeId> <geminiUsd> <anthropicUsd>: for episodes made before spend tracking
+    const [id, g, a] = args;
+    if ((await spendByEpisode([id])).has(id)) throw new Error(`${id} already has spend recorded`);
+    await addSpendRows([{ episodeId: id, provider: "gemini", what: "estimated (made before spend tracking)", usd: Number(g) },
+      { episodeId: id, provider: "anthropic", what: "estimated claude (made before spend tracking)", usd: Number(a) }]);
+  }
   else if (cmd === "reanudar") {
     const n = Number(args[0]);
     const rec = loadState().episodes.find((e) => e.number === n);
@@ -208,7 +268,7 @@ async function main() {
     await withLock(LOCK_FILE, () => makeOne(true, rec));
   }
   else if (cmd === "diario") { await publicar(); await producir(args); }
-  else throw new Error("usage: pnpm historias producir|publicar|planear|estado|diario|reanudar <n>");
+  else throw new Error("usage: pnpm historias producir|publicar|planear|estado|diario|reanudar <n>|sincronizar");
 }
 
 main().then(() => process.exit(0)).catch(async (e) => {

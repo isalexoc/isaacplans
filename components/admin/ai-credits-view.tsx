@@ -111,6 +111,11 @@ export function AiCreditsView({ reports: raw, refresh }: { reports: CreditReport
           : "Todas las herramientas tienen saldo."}
       </div>
 
+      <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
+        ¿Hasta cuándo alcanzan Gemini y Claude para la serie diaria? La proyección por episodio está en{" "}
+        <a href="/es/admin/historias" className="font-semibold text-[#0077B6] underline dark:text-sky-400">Historias IUL</a>.
+      </p>
+
       <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {reports.map((r) => <Card key={r.id} r={r} />)}
       </div>

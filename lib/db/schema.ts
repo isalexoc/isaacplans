@@ -1693,3 +1693,67 @@ export const adSpendSync = pgTable("ad_spend_sync", {
   lastSuccessAt: timestamp("last_success_at"),
   lastError: text("last_error"),
 });
+
+/**
+ * Historias IUL (the daily AI story series made and published by Isaac's PC, scripts/historias): what the
+ * engine reports so /admin/historias can show it, plus the pause switch the engine reads before every run.
+ * Money is in micro-dollars (1 USD = 1,000,000) because single checks cost fractions of a cent.
+ */
+export const historiasEpisodes = pgTable("historias_episodes", {
+  id:          text("id").primaryKey(),               // "ep02-el-colchon-los-compadres"
+  number:      integer("number").notNull(),
+  title:       text("title").notNull(),
+  format:      text("format"),
+  pillar:      text("pillar"),
+  hook:        text("hook"),
+  status:      text("status").notNull(),             // producing|ready|held|published|failed
+  airDate:     date("air_date"),
+  durationMs:  integer("duration_ms"),
+  costMicros:  integer("cost_micros").notNull().default(0),
+  videoUrl:    text("video_url"),
+  coverUrl:    text("cover_url"),
+  results:     jsonb("results"),                      // platform → { status, permalink, at, error }
+  note:        text("note"),
+  createdAt:   timestamp("created_at").defaultNow().notNull(),
+  updatedAt:   timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  statusIdx: index("historias_episodes_status_idx").on(t.status, t.airDate),
+}));
+
+export const historiasSpend = pgTable("historias_spend", {
+  id:           text("id").primaryKey(),
+  episodeId:    text("episode_id"),
+  provider:     text("provider").notNull(),          // gemini|anthropic|elevenlabs|other
+  what:         text("what").notNull(),
+  amountMicros: integer("amount_micros").notNull(),
+  createdAt:    timestamp("created_at").defaultNow().notNull(),
+}, (t) => ({
+  providerIdx: index("historias_spend_provider_idx").on(t.provider, t.createdAt),
+  episodeIdx:  index("historias_spend_episode_idx").on(t.episodeId),
+}));
+
+/** One row (key "main"): the pause switch and the engine's last run. */
+export const historiasControl = pgTable("historias_control", {
+  key:         text("key").primaryKey(),
+  paused:      boolean("paused").notNull().default(false),
+  pausedAt:    timestamp("paused_at"),
+  pausedBy:    text("paused_by"),
+  lastRun:     jsonb("last_run"),                     // { cmd, startedAt, endedAt, ok, message }
+  updatedAt:   timestamp("updated_at").defaultNow().notNull(),
+});
+
+/**
+ * Prepaid AI balances the providers don't expose by API (Gemini, Anthropic): Isaac records a balance he
+ * read in the provider's console or a top-up; the estimate subtracts the spend recorded since.
+ */
+export const aiCreditLedger = pgTable("ai_credit_ledger", {
+  id:           text("id").primaryKey(),
+  provider:     text("provider").notNull(),          // gemini|anthropic
+  kind:         text("kind").notNull(),              // balance|topup
+  amountMicros: integer("amount_micros").notNull(),
+  note:         text("note"),
+  createdBy:    text("created_by"),
+  createdAt:    timestamp("created_at").defaultNow().notNull(),
+}, (t) => ({
+  providerIdx: index("ai_credit_ledger_provider_idx").on(t.provider, t.createdAt),
+}));
