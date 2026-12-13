@@ -2,17 +2,17 @@
  * Plan → finished video. Each scene is generated, then checked: the dialogue against the script (Scribe +
  * alignment) and the picture by Claude looking at frames. A failed scene is generated again with a fix.
  * The edit is audio-led (the spoken lines decide the timing), b-roll covers lines when the plan says so,
- * a music bed goes under, and a short spoken AI disclosure closes every episode.
+ * a music bed goes under, and the last picture runs on for a moment under the music.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
-  AI_SPOKEN, FPS, IMAGE_USD, MAX_USD_PER_EPISODE, MUSIC_DIR, MUSIC_MOODS, NARRATORS, OMNI_USD_PER_SEC, BRAND_DIR,
+  FPS, IMAGE_USD, MAX_USD_PER_EPISODE, MUSIC_DIR, MUSIC_MOODS, NARRATORS, OMNI_USD_PER_SEC,
 } from "./config";
 import { askOnce, imageBlock } from "./claude";
 import { music as makeMusic, scribe, tts, type Word } from "./eleven";
 import { GeminiRefusedError, imageGenerate, omniGenerate } from "./gemini";
 import {
-  buildVoice, contactSheet, extractAudio, finalRender, lufs, master, padStart, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
+  buildVoice, contactSheet, extractAudio, finalRender, lufs, master, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
 } from "./media";
 import { alignLines, similarity, tokens, type LineSpan } from "./align";
 import { allLines, type CastMember, type Plan, type Scene } from "./planner";
@@ -163,23 +163,17 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
     }
   }
 
-  // closing: spoken AI disclosure over the last picture (continues if the take has more, else holds)
-  const aviso = `${ensureDir(BRAND_DIR)}/aviso_ia.mp3`, avisoPadded = `${BRAND_DIR}/aviso_ia_pausa.wav`;
-  if (!existsSync(aviso)) await tts(AI_SPOKEN, NARRATORS.narradora.id, NARRATORS.narradora.model, aviso, 11);
-  if (!existsSync(avisoPadded)) await padStart(aviso, avisoPadded, 0.5);
-  const avisoDur = (await probe(aviso)).dur;
-  const lead = toFrames(0.5), avisoFrames = toFrames(avisoDur + 0.9);
-  audioParts.push({ src: avisoPadded, t0: 0, frames: lead + avisoFrames, gainDb: await voiceGain(aviso, 0, avisoDur, -22) });
+  const audioFrames = audioParts.reduce((n, p) => n + p.frames, 0);
+  if (Math.abs(videoParts.reduce((n, p) => n + p.frames, 0) - audioFrames) > 1) throw new Error("edit mismatch between picture and sound");
+  // Closing: the last picture runs on under the music for a moment (no spoken notice: Isaac's rule, 2026-12-13).
+  const tail = toFrames(1.2);
   const last = videoParts.at(-1)!;
   const lastEnd = last.t0 + last.frames / FPS;
   const lastDur = (await probe(last.src)).dur;
-  if (lastDur - lastEnd >= (lead + avisoFrames) / FPS + 0.1) videoParts.push({ src: last.src, t0: lastEnd, frames: lead + avisoFrames });
-  else videoParts.push({ src: last.src, t0: lastEnd, frames: lead + avisoFrames, still: await still(last.src, Math.max(0, Math.min(lastEnd, lastDur) - 0.08), `${out}/hold.png`) });
-
+  if (lastDur - lastEnd >= tail / FPS + 0.1) videoParts.push({ src: last.src, t0: lastEnd, frames: tail });
+  else videoParts.push({ src: last.src, t0: lastEnd, frames: tail, still: await still(last.src, Math.max(0, Math.min(lastEnd, lastDur) - 0.08), `${out}/hold.png`) });
   const totalFrames = videoParts.reduce((n, p) => n + p.frames, 0);
-  const audioFrames = audioParts.reduce((n, p) => n + p.frames, 0);
-  if (Math.abs(totalFrames - audioFrames) > 1) throw new Error(`edit mismatch: ${totalFrames} picture frames vs ${audioFrames} audio frames`);
-  const seconds = totalFrames / FPS;
+  const seconds = totalFrames / FPS; // the voice track is padded with silence to this length by master()
   log(`  edit: ${videoParts.length} picture cuts, ${seconds.toFixed(1)}s`);
 
   // ── 4. sound ──────────────────────────────────────────────────────────────
@@ -203,7 +197,6 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
   const heard = await scribe(await extractAudio(final, `${qaDir}/final.mp3`), `${qaDir}/final.scribe.json`);
   const expected = [
     ...beats.flatMap((b) => (b.type === "line" ? [allLines(plan.scenes.find((s) => s.key === b.scene)!)[b.line].text] : b.type === "narration" ? [b.text] : [])),
-    AI_SPOKEN,
   ].join(" ");
   const wordScore = similarity(tokens(expected), tokens(heard.words.map((w) => w.text).join(" ")));
   const times = Array.from({ length: 12 }, (_, i) => (seconds * (i + 0.5)) / 12);

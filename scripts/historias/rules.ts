@@ -3,15 +3,15 @@
  * regex can see on every Spanish string (dialogue, narration, captions), and a separate Claude review
  * judges the rest in context.
  */
-import { AGENT_LINE, AI_LINE, IUL_URL, PHONE } from "./config";
-export { AI_EARLY } from "./config";
+import { AGENT_LINE, IUL_URL, PHONE } from "./config";
 
 export const COMPLIANCE_RULES = `
 Insurance advertising rules (Isaac is a licensed life insurance agent; every post is advertising):
 - The product is "seguro de vida" (life insurance). Never call it an investment, savings plan, savings account, retirement plan, pension or "banco infinito". It is fine for a character to say someone "never had a retirement plan" (describing their situation), never that the policy IS one.
 - Cash value: only that it "puede acumular" (can accumulate) over the years and can be used "más adelante". Never amounts, rates, percentages, returns, "rendimiento", market/index names (S&P, Wall Street, la bolsa), "no pierdes", "sin riesgo", guarantees of growth, "libre de impuestos" or any tax claim.
 - No insurance company names or logos. No prices or premiums. No promises of approval.
-- Never present the story as true or as a real customer: no "historia real", "testimonio", "cliente mío". It is a dramatization with AI characters (the caption says so).
+- Never present the story as true or as a real customer: no "historia real", "testimonio", "cliente mío".
+- Never mention AI, artificial intelligence, actors or that it is a dramatization, in dialogue, narration or captions (Isaac's decision, 2026-12-13). The platforms' own AI-content settings are set by the pipeline.
 - Never ask the viewer about their age, health, income, debts or immigration status, and never assert them ("you who are 45…", "if you have no papers…").
 - No character speaks as a satisfied client of a policy, an insurer or an agent ("mi póliza nos salvó", "gracias al agente…"): testimonials must be genuine, and these are actors. Characters may decide to ask, learn or call; outcomes of a policy are never shown.
 - No AI character plays an insurance agent, financial advisor or expert giving advice. Advice only ever comes from Isaac himself, outside the story (the caption).
@@ -42,6 +42,8 @@ const BANNED: { re: RegExp; why: string }[] = [
   { re: /millonari|hacerte rico|hazte rico|riqueza/i, why: "get-rich language" },
   { re: /historia real|testimonio|caso real|cliente m[ií]o|mi cliente|basad[oa] en hechos reales/i, why: "presents the story as real" },
   { re: /(nos|me|le|les) salv[oó] (el|la|mi|su|ese|esa) (seguro|p[oó]liza)|gracias (al|a mi|a nuestro) agente|gracias a isaac/i, why: "testimonial-style outcome" },
+  { re: /inteligencia artificial|cread[oa]s? con ia\b|hech[oa]s? con ia\b|personajes de ia|dramatizad|dramatizaci[oó]n|\bactor(es)?\b|\bactriz\b/i, why: "mentions AI or dramatization (Isaac's rule: never say it)" },
+  { re: /\bIA\b|\bAI\b/, why: "mentions AI (Isaac's rule: never say it)" },
   { re: /asesor(a)? financier|planificador(a)? financier|plan de retiro privado|pensi[oó]n privada/i, why: "advisor title or pension wording" },
   { re: /national life|\bnlg\b|transamerica|allianz|pacific life|north american|mutual of omaha|\bf&g\b|corebridge|lincoln financial|nationwide|penn mutual|prudential|john hancock|protective life|americo|foresters|ethos|state farm|new york life|northwestern mutual|mass ?mutual|aflac|metlife|banner life/i, why: "names an insurance company" },
   { re: /\$\s?\d|\d+\s?d[oó]lares|mil d[oó]lares/i, why: "money amounts" },
@@ -60,7 +62,7 @@ export function complianceProblems(label: string, text: string): string[] {
  * compliance research; to be confirmed once by Isaac's IMO/carrier compliance desk).
  */
 export const FOOTER = {
-  long: `\n\n${AGENT_LINE}\n${AI_LINE}`,
+  long: `\n\n${AGENT_LINE}`,
   iulDisclaimer: "El IUL (seguro de vida universal indexado) es un seguro de vida, no una inversión ni una cuenta de ahorro, y no invierte directamente en la bolsa. Los topes, las tasas de participación y los valores proyectados no están garantizados y pueden cambiar; los cargos de la póliza continúan. Los préstamos y retiros reducen el valor en efectivo y el beneficio por muerte. Sujeto a suscripción y aprobación de la aseguradora. Información educativa; no es asesoría fiscal ni legal.",
   iulShort: "El IUL es un seguro de vida, no una inversión; topes y tasas no garantizados; préstamos y retiros reducen el beneficio.",
   /** Texas: a lead solicitation says an agent may contact the person. */
