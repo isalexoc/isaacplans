@@ -2,7 +2,7 @@
  * ffmpeg work (the repo's ffmpeg-static; there is no ffprobe). Every picture segment is cut on the 24 fps
  * frame grid and the audio is cut with the very same times, so sound and picture never drift.
  */
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { FFMPEG, FPS, H, W } from "./config";
 import { run } from "./util";
 
@@ -114,7 +114,7 @@ export async function finalRender(segments: string[], audioWav: string, out: str
   const list = out + ".segments.txt";
   writeFileSync(list, segments.map((s) => `file '${s.replace(/'/g, "'\\''")}'`).join("\n"));
   await ff(["-f", "concat", "-safe", "0", "-i", list, "-i", audioWav, "-map", "0:v", "-map", "1:a",
-    "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
+    "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-maxrate", "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-r", String(FPS),
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", seconds.toFixed(3), "-movflags", "+faststart", out]);
   return out;
@@ -124,6 +124,22 @@ export async function finalRender(segments: string[], audioWav: string, out: str
 export async function padStart(src: string, outWav: string, sec: number): Promise<string> {
   await ff(["-i", src, "-af", `adelay=${Math.round(sec * 1000)}:all=1`, "-ar", "48000", "-ac", "2", outWav]);
   return outWav;
+}
+
+/**
+ * Keep the published file under the hosting limit (Cloudinary refuses uploads over 100 MB with HTTP 413):
+ * if it is bigger than maxMB, re-encode it at the bitrate that fits. Returns the final size in MB.
+ */
+export async function fitUnder(path: string, maxMB: number, seconds: number): Promise<number> {
+  const mb = statSync(path).size / 1048576;
+  if (mb <= maxMB) return mb;
+  const kbps = Math.floor(((maxMB * 0.94 * 8 * 1024) / seconds) - 192);
+  const tmp = path.replace(/\.mp4$/, ".fit.mp4");
+  await ff(["-i", path, "-c:v", "libx264", "-preset", "slow", "-b:v", `${kbps}k`, "-maxrate", `${Math.round(kbps * 1.25)}k`, "-bufsize", `${kbps * 2}k`,
+    "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+    "-c:a", "copy", "-movflags", "+faststart", tmp]);
+  renameSync(tmp, path);
+  return statSync(path).size / 1048576;
 }
 
 /** Smaller copy for phones (WhatsApp Status, Telegram): 720p, about 4 Mbps. */
