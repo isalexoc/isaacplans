@@ -36,6 +36,7 @@ import {
   Bot,
   Scale,
   Wallet,
+  BatteryCharging,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -91,6 +92,12 @@ const CONTENT_TOOLS: ToolCard[] = [
 ];
 
 const OPERATIONS_TOOLS: ToolCard[] = [
+  {
+    title: "Créditos de IA",
+    description: "Saldo de cada herramienta de IA (ElevenLabs, Gemini, HeyGen, OpenAI, Claude, Cloudinary…) y cuándo recargar.",
+    href: "/es/admin/ai-credits",
+    icon: BatteryCharging,
+  },
   {
     title: "Held Website Leads",
     description:

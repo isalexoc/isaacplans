@@ -2,6 +2,23 @@
 
 ## Status
 
+In progress: **AI credits dashboard (`/es/admin/ai-credits`)** (branch `feature/ai-credits-dashboard`, no migration,
+worked in the `isaacplans-credits` worktree). Isaac's ask (2026-12-12): one admin page showing how much credit each AI
+tool has left and whether to top up, so the best tool is never swapped for a worse one because credits ran out.
+- **`lib/ai-credits/providers.ts`**: ten providers. Balance APIs: ElevenLabs (`/v1/user/subscription`, characters),
+  HeyGen (`/v3/users/me` wallet, also subscription/usage-based), Cloudinary (`/usage` credits), JSON2Video
+  (`/v2/movies` `remaining_quota.time`, seconds). Probes (no balance API with a normal key): Gemini (402 = depleted),
+  OpenAI (embedding; 429 `credit_balance_exhausted`/`insufficient_quota`/`*_spend_limit_exceeded`, optional
+  `OPENAI_ADMIN_KEY` for month spend), Anthropic (Haiku, 1 token; 400 "credit balance is too low"). Manual cards with
+  dashboard links: Shotstack, Trestle, EnformionGO (postpaid). Low thresholds: ElevenLabs <15%, HeyGen <$5, Cloudinary
+  ≥80%, JSON2Video <5 min.
+- **Page** (`components/admin/ai-credits-view.tsx`): admin-only, cards sorted worst first, "Recargar"/"Ver uso" links,
+  results cached 15 min (`unstable_cache`, tag `ai-credits`), «Revisar ahora» server action clears it. Card on /admin.
+- **Daily alert**: `/api/cron/ai-credits-check` (13:00 UTC) sends one Telegram line only when something is low, empty
+  or failing.
+- **Verified**: tsc; all ten checks against the live accounts (2026-12-12: HeyGen $4.47 and JSON2Video 28 s → "low",
+  rest OK); page rendered through a temporary no-auth preview (desktop + 500 px) and the preview deleted.
+
 In progress: **Impact enrollment: a card for the $79 fee, a bank account for the monthly payment** (branch
 `feature/impact-fee-card`, no migration, no GHL change, worked in the `isaacplans-impact-card` worktree because the
 main folder holds the paused newsletter fix). Isaac's ask (2026-12-05): Impact changed its enrollment rules and now
