@@ -11,6 +11,10 @@
     {
       "path": "/api/cron/social-token-refresh",
       "schedule": "0 8 * * 1"
+    },
+    {
+      "path": "/api/cron/ai-credits-check",
+      "schedule": "0 13 * * *"
     }
   ]
 }
