@@ -233,47 +233,55 @@ async function makeScene(
   let fix = "";
   let lastProblem = "";
   let generated = 0;
+  // When only the extension's lines failed, the next try keeps the good base take and redoes just the extension;
+  // when the last line was cut off by the end of the clip, the next try gets two more seconds.
+  let carryBase: { path: string; interactionId: string } | null = null;
+  let baseBoost = 0, extBoost = 0;
+  const readId = (p: string) => (existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as { id?: string }).id : undefined);
   // Takes already paid for (an earlier run of this episode) are judged again first; only new generations count.
   for (let attempt = 1; generated < 3 && attempt <= 12; attempt++) {
     const name = `${sc.key}_t${attempt}`;
     const prior = sc.extension.used ? `${gen}/${name}_ext.mp4` : `${gen}/${name}.mp4`;
     const reuse = existsSync(prior);
-    let images: string[] = [];
-    let preamble = "";
-    if (mode === "first_frame") {
-      const frame = `${gen}/${name}_frame.png`;
-      charge(`first frame ${name}`, IMAGE_USD);
-      await imageGenerate(`Photorealistic vertical 9:16 film still, the opening frame of a scene. ${sc.setting}. ${sc.camera}. ${people.map(describe).join("; ")}. Use the attached portraits for each person's face, hair and clothes. ${sc.action.split(/(?<=\.)\s/)[0]} Natural light, cinematic, shot on a phone, real skin texture. No text, captions, watermark, logos or readable screens anywhere.${fix ? ` Avoid: ${fix}` : ""}`,
-        adults.map((c) => portraits.get(c.key)!), frame, "9:16");
-      images = [frame];
-      preamble = "Animate this exact image as the first frame of one continuous vertical video.";
-    } else if (mode === "reference" && adults.length) {
-      images = adults.map((c) => portraits.get(c.key)!);
-      preamble = adults.length === 1
-        ? `The attached photo is a character reference for ${adults[0].name}'s face, hair and clothes only; do not use it as the first frame.`
-        : `The attached photos are character references, in this order: ${adults.map((c) => c.name).join(", ")} (face, hair and clothes only); do not use them as the first frame.`;
-    }
-    const prompt = scenePrompt(sc, people, cast, preamble, sc.lines, sc.duration) + (fix ? ` Important: ${fix}` : "");
     let clip: string, ids: string[] = [], dur: number;
     try {
       if (reuse) {
         clip = prior;
         dur = (await probe(clip)).dur;
+        const baseId = readId(`${gen}/${name}.response.json`);
+        if (baseId) ids = [baseId];
         log(`  ${name}: judging the take from an earlier run`);
       } else {
       generated++;
-      // A base take already paid for (its extension failed) is reused: only the extension is generated again.
-      const baseDone = sc.extension.used && existsSync(`${gen}/${name}.mp4`) && existsSync(`${gen}/${name}.response.json`);
-      const baseId = baseDone ? (JSON.parse(readFileSync(`${gen}/${name}.response.json`, "utf8")) as { id?: string }).id : undefined;
+      // A base take already paid for (this attempt's, or the last one's when only its extension failed) is reused.
+      const fileBaseId = sc.extension.used && existsSync(`${gen}/${name}.mp4`) ? readId(`${gen}/${name}.response.json`) : undefined;
       let r1: { path: string; interactionId: string };
-      if (baseId) { r1 = { path: `${gen}/${name}.mp4`, interactionId: baseId }; log(`  ${name}: reusing the paid base take, extending it`); }
+      if (fileBaseId) { r1 = { path: `${gen}/${name}.mp4`, interactionId: fileBaseId }; log(`  ${name}: reusing the paid base take, extending it`); }
+      else if (carryBase) { r1 = carryBase; log(`  ${name}: keeping the good base take, redoing only the extension`); }
       else {
-        charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * sc.duration);
-        r1 = await omniGenerate({ name, prompt, duration: sc.duration, images, resolution: "1080p" }, gen);
+        let images: string[] = [];
+        let preamble = "";
+        if (mode === "first_frame") {
+          const frame = `${gen}/${name}_frame.png`;
+          charge(`first frame ${name}`, IMAGE_USD);
+          await imageGenerate(`Photorealistic vertical 9:16 film still, the opening frame of a scene. ${sc.setting}. ${sc.camera}. ${people.map(describe).join("; ")}. Use the attached portraits for each person's face, hair and clothes. ${sc.action.split(/(?<=\.)\s/)[0]} Natural light, cinematic, shot on a phone, real skin texture. No text, captions, watermark, logos or readable screens anywhere.${fix ? ` Avoid: ${fix}` : ""}`,
+            adults.map((c) => portraits.get(c.key)!), frame, "9:16");
+          images = [frame];
+          preamble = "Animate this exact image as the first frame of one continuous vertical video.";
+        } else if (mode === "reference" && adults.length) {
+          images = adults.map((c) => portraits.get(c.key)!);
+          preamble = adults.length === 1
+            ? `The attached photo is a character reference for ${adults[0].name}'s face, hair and clothes only; do not use it as the first frame.`
+            : `The attached photos are character references, in this order: ${adults.map((c) => c.name).join(", ")} (face, hair and clothes only); do not use them as the first frame.`;
+        }
+        const baseSec = Math.min(15, sc.duration + baseBoost);
+        const prompt = scenePrompt(sc, people, cast, preamble, sc.lines, baseSec) + (fix ? ` Important: ${fix}` : "");
+        charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * baseSec);
+        r1 = await omniGenerate({ name, prompt, duration: baseSec, images, resolution: "1080p" }, gen);
       }
       clip = r1.path; ids = [r1.interactionId];
       if (sc.extension.used) {
-        const extSec = Math.min(10, sc.extension.duration);
+        const extSec = Math.min(10, sc.extension.duration + extBoost);
         charge(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * extSec);
         const ext = `Extend this video. Continue the same single shot seamlessly with no cut: the same people, place, light and voices. ${sc.extension.action} ` +
           linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.`;
@@ -309,7 +317,13 @@ async function makeScene(
       if (bad.length) {
         lastProblem = `dialogue not spoken as written: ${bad.map((s) => `line ${s.line} heard "${s.heard}"`).join("; ")}`;
         fix = "Every character must say their exact words once, clearly, at a calm pace, and nobody adds other words.";
-        log(`  ${name}: ${lastProblem}`);
+        const lastLine = lines.length - 1;
+        const cutOff = bad.some((s) => s.line === lastLine && s.heard.length > 0 && tokens(lines[lastLine].text).join(" ").startsWith(s.heard));
+        const onlyExt = sc.extension.used && bad.every((s) => s.line >= sc.lines.length) && ids[0] && existsSync(`${gen}/${name}.mp4`);
+        carryBase = onlyExt ? { path: `${gen}/${name}.mp4`, interactionId: ids[0] } : null;
+        if (cutOff && sc.extension.used && onlyExt) extBoost = Math.min(10 - sc.extension.duration, extBoost + 2);
+        else if (cutOff && !sc.extension.used) baseBoost = Math.min(15 - sc.duration, baseBoost + 2);
+        log(`  ${name}: ${lastProblem}${cutOff ? " (cut off by the end of the clip: next try gets more time)" : ""}`);
         continue;
       }
     }
