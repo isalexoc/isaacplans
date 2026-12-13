@@ -2,7 +2,27 @@
 
 ## Status
 
-In progress: **Impact enrollment: a card for the $79 fee, a bank account for the monthly payment** (branch
+In progress: **Organic social posting from the command line (`pnpm social:post`)** (branch `feature/social-post-cli`,
+no migration, worked in the `isaacplans-social` worktree because the main folder holds the paused newsletter fix).
+Isaac's ask (2026-12-12): start posting organic story videos (IUL first) to every connected account, with Claude
+writing the copy and doing the publishing after his approval, instead of him using the Social Media Studio UI.
+- **`scripts/social-post.ts`**: one manifest per video (video + cover + per-platform copy). Dry run by default: checks
+  copy limits (Threads 500, YouTube title 100 and no `<>`, Instagram 2,200 / 30 hashtags, GBP needs a photo), lists the
+  account each platform posts to, tests every token (refreshes where the app would) and asks TikTok which privacy
+  levels the account allows. `--publish` uploads the media to Cloudinary (`social-media/organic`) and posts:
+  Facebook Reel (existing publisher), Instagram Reel, Threads video, TikTok video (privacy from `creator_info`,
+  `is_aigc`, `brand_organic_toggle`), YouTube Short (own title/description/tags, `es` languages,
+  `containsSyntheticMedia`), Google Business photo post with a LEARN_MORE button.
+- **AI disclosure** follows each platform's own flag when `aiGenerated` is set (`is_aigc`, `containsSyntheticMedia`,
+  `is_ai_generated`, `is_made_with_ai`); nothing is drawn on the video.
+- **No double posts**: `<manifest>.results.json` remembers each platform's result; published ones are skipped
+  unless `--force`. Every attempt is also written to `social_scheduled_posts` (`sanityPostId` = `organic:<id>`) so
+  it shows in the admin calendar.
+- **Verified**: tsc; dry run against the live connections (2026-12-12): YouTube, Facebook, Instagram (isalexoc) and
+  Google Business OK; TikTok refresh token expired and Threads token expired 2026-11-10 → Isaac reconnects both in
+  `/admin/social-publishing/connections`. After he reconnected, all six checks passed and episode 1 ("Las manos de mi papá") was published to all six on 2026-12-12 (YouTube Short public + processed, IG/FB reels, Threads, TikTok PUBLIC_TO_EVERYONE, GBP). 2026-12-13: Isaac reconnected TikTok to the right account (@isaacplans.com; the first post had gone to the account connected before) and the episode was re-posted there with `--only=tiktok --force` (PUBLISH_COMPLETE). The results file now keeps the hosted media URLs (`_media`) so a re-post reuses them instead of uploading again; the dry run names the TikTok account it will post as.
+
+Built (merged to main `b8309d4`): **Impact enrollment: a card for the $79 fee, a bank account for the monthly payment** (branch
 `feature/impact-fee-card`, no migration, no GHL change, worked in the `isaacplans-impact-card` worktree because the
 main folder holds the paused newsletter fix). Isaac's ask (2026-12-05): Impact changed its enrollment rules and now
 wants two payment methods from every client: a debit or credit card for the one-time $79 enrollment fee, and a bank

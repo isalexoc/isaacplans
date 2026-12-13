@@ -51,7 +51,8 @@
     "test:staff-access": "tsx scripts/test-staff-access.ts",
     "test:ad-spend": "tsx scripts/test-ad-spend.ts",
     "ad-spend:check": "tsx --conditions=react-server scripts/ad-spend-check.ts",
-    "ai-setter:try": "tsx --conditions=react-server scripts/ai-setter-try.ts"
+    "ai-setter:try": "tsx --conditions=react-server scripts/ai-setter-try.ts",
+    "social:post": "tsx scripts/social-post.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
