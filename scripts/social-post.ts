@@ -37,11 +37,9 @@ import cloudinary from "@/config/cloudinary";
 import { db } from "@/lib/db";
 import { socialPlatformConnections, socialScheduledPosts } from "@/lib/db/schema";
 import { getConnection, refreshTokenIfNeeded } from "@/lib/social-publishing/connection-manager";
-import { publishFacebookReel } from "@/lib/social-publishing/publishers/facebook";
+import { checkOrganicCopy, publishOrganic, type OrganicResult } from "@/lib/social-publishing/organic";
 import { decryptToken } from "@/lib/social-publishing/token-crypto";
-import type {
-  FacebookMetadata, GoogleBusinessMetadata, InstagramMetadata, PublishResult, SocialConnection, SocialPlatform, ThreadsMetadata,
-} from "@/lib/social-publishing/types";
+import type { FacebookMetadata, InstagramMetadata, SocialConnection, SocialPlatform } from "@/lib/social-publishing/types";
 
 type Manifest = {
   id: string;
@@ -59,41 +57,23 @@ type Manifest = {
     google_business: { summary: string; url?: string };
   }>;
 };
-type Results = Record<string, { status: "published" | "failed"; platformPostId?: string; error?: string; at: string }> & {
+export type Results = Record<string, { status: "published" | "failed"; platformPostId?: string; permalink?: string; error?: string; at: string }> & {
   /** Hosted copies of the manifest's local files, reused so a re-post never uploads them again. */
   _media?: { video?: string; cover?: string };
 };
 
 const GRAPH_FB = "https://graph.facebook.com/v21.0";
 const GRAPH_THREADS = "https://graph.threads.net/v1.0";
-const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.isaacplans.com";
 const ORDER: SocialPlatform[] = ["youtube", "facebook", "instagram", "tiktok", "threads", "google_business"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ─── checks ──────────────────────────────────────────────────────────────────
 
 function check(m: Manifest): string[] {
-  const p = m.platforms, errs: string[] = [];
-  const hashtags = (s: string) => (s.match(/#[\p{L}\p{N}_]+/gu) ?? []).length;
+  const errs: string[] = [];
   if (!m.id || !/^[a-z0-9-]+$/.test(m.id)) errs.push("id must be a lowercase slug");
   if (!m.video) errs.push("video is required");
-  if (p.facebook && p.facebook.caption.length > 63206) errs.push("facebook caption too long");
-  if (p.instagram) {
-    if (p.instagram.caption.length > 2200) errs.push(`instagram caption ${p.instagram.caption.length}/2200 chars`);
-    if (hashtags(p.instagram.caption) > 30) errs.push("instagram allows at most 30 hashtags");
-  }
-  if (p.threads && [...p.threads.text].length > 500) errs.push(`threads text ${[...p.threads.text].length}/500 chars`);
-  if (p.tiktok && p.tiktok.caption.length > 2200) errs.push(`tiktok caption ${p.tiktok.caption.length}/2200 chars`);
-  if (p.youtube) {
-    if (p.youtube.title.length > 100) errs.push(`youtube title ${p.youtube.title.length}/100 chars`);
-    if (/[<>]/.test(p.youtube.title + p.youtube.description)) errs.push("youtube title/description cannot contain < or >");
-    if (p.youtube.description.length > 5000) errs.push("youtube description over 5000 chars");
-  }
-  if (p.google_business) {
-    if (!m.cover) errs.push("google_business needs a cover image (photo post)");
-    if (p.google_business.summary.length > 1500) errs.push(`google_business summary ${p.google_business.summary.length}/1500 chars`);
-  }
-  return errs;
+  return [...errs, ...checkOrganicCopy(m.platforms, !!m.cover)];
 }
 
 // ─── media ───────────────────────────────────────────────────────────────────
@@ -103,118 +83,6 @@ async function hosted(pathOrUrl: string, kind: "video" | "image", folder: string
   if (!existsSync(pathOrUrl)) throw new Error(`file not found: ${pathOrUrl}`);
   const r = await cloudinary.uploader.upload(pathOrUrl, { resource_type: kind, folder, overwrite: false });
   return r.secure_url;
-}
-
-// ─── platform publishers (video) ─────────────────────────────────────────────
-
-async function instagramReel(conn: SocialConnection, caption: string, videoUrl: string, ai: boolean): Promise<PublishResult> {
-  const igUserId = (conn.platformMetadata as InstagramMetadata | null)?.igUserId ?? conn.platformUserId ?? "";
-  const create = async (withAi: boolean) => {
-    const body: Record<string, unknown> = { media_type: "REELS", video_url: videoUrl, caption, share_to_feed: true, access_token: conn.accessToken };
-    if (withAi) body.is_ai_generated = true;
-    const r = await fetch(`${GRAPH_FB}/${igUserId}/media`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return r.json();
-  };
-  let c = await create(ai);
-  if (c.error && ai) {
-    console.warn(`  instagram: container with the AI flag was refused (${c.error.message}); retrying without it`);
-    c = await create(false);
-  }
-  if (c.error) return { success: false, error: c.error.message };
-  for (let i = 0; i < 60; i++) {
-    await sleep(5000);
-    const s = await (await fetch(`${GRAPH_FB}/${c.id}?fields=status_code,status&access_token=${conn.accessToken}`)).json();
-    if (s.status_code === "FINISHED") break;
-    if (s.status_code === "ERROR" || s.status_code === "EXPIRED") return { success: false, error: `instagram processing: ${s.status ?? s.status_code}` };
-    if (i === 59) return { success: false, error: "instagram: reel still processing after 5 minutes" };
-  }
-  const pub = await (await fetch(`${GRAPH_FB}/${igUserId}/media_publish`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ creation_id: c.id, access_token: conn.accessToken }) })).json();
-  return pub.error ? { success: false, error: pub.error.message } : { success: true, platformPostId: pub.id };
-}
-
-async function facebookReel(conn: SocialConnection, caption: string, videoUrl: string): Promise<PublishResult> {
-  const meta = conn.platformMetadata as FacebookMetadata | null;
-  const pageId = meta?.pageId ?? conn.platformUserId ?? "";
-  const pageToken = meta?.pageAccessToken ? decryptToken(meta.pageAccessToken) : conn.accessToken;
-  return publishFacebookReel(pageId, pageToken, caption, videoUrl);
-}
-
-async function threadsVideo(conn: SocialConnection, text: string, videoUrl: string, ai: boolean): Promise<PublishResult> {
-  const uid = (conn.platformMetadata as ThreadsMetadata | null)?.threadsUserId ?? conn.platformUserId ?? "";
-  const body: Record<string, unknown> = { media_type: "VIDEO", video_url: videoUrl, text, access_token: conn.accessToken };
-  if (ai) body.is_made_with_ai = true;
-  let c = await (await fetch(`${GRAPH_THREADS}/${uid}/threads`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
-  if (c.error && ai) {
-    console.warn(`  threads: container with the AI flag was refused (${c.error.message}); retrying without it`);
-    delete body.is_made_with_ai;
-    c = await (await fetch(`${GRAPH_THREADS}/${uid}/threads`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
-  }
-  if (c.error) return { success: false, error: c.error.message };
-  for (let i = 0; i < 60; i++) {
-    await sleep(5000);
-    const s = await (await fetch(`${GRAPH_THREADS}/${c.id}?fields=status,error_message&access_token=${conn.accessToken}`)).json();
-    if (s.status === "FINISHED") break;
-    if (s.status === "ERROR" || s.status === "EXPIRED") return { success: false, error: `threads processing: ${s.error_message ?? s.status}` };
-    if (i === 59) return { success: false, error: "threads: video still processing after 5 minutes" };
-  }
-  const pub = await (await fetch(`${GRAPH_THREADS}/${uid}/threads_publish`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ creation_id: c.id, access_token: conn.accessToken }) })).json();
-  return pub.error ? { success: false, error: pub.error.message } : { success: true, platformPostId: pub.id };
-}
-
-async function tiktokVideo(conn: SocialConnection, caption: string, videoUrl: string, ai: boolean, wanted = "PUBLIC_TO_EVERYONE"): Promise<PublishResult & { privacy?: string }> {
-  const H = { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json; charset=UTF-8" };
-  const info = await (await fetch("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", { method: "POST", headers: H, body: "{}" })).json();
-  if (info.error?.code && info.error.code !== "ok") return { success: false, error: `tiktok creator_info: ${info.error.code} ${info.error.message ?? ""}` };
-  const options: string[] = info.data?.privacy_level_options ?? [];
-  const privacy = options.includes(wanted) ? wanted : options.includes("SELF_ONLY") ? "SELF_ONLY" : options[0];
-  if (privacy !== wanted) console.warn(`  tiktok: ${wanted} is not offered for this account (options: ${options.join(", ")}); posting as ${privacy}`);
-  const proxied = videoUrl.includes("res.cloudinary.com") ? `${SITE}/api/media-proxy?url=${encodeURIComponent(videoUrl)}` : videoUrl;
-  const init = await (await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", { method: "POST", headers: H, body: JSON.stringify({
-    post_info: { title: caption, privacy_level: privacy, disable_duet: false, disable_stitch: false, disable_comment: false,
-                 is_aigc: ai, brand_organic_toggle: true, brand_content_toggle: false },
-    source_info: { source: "PULL_FROM_URL", video_url: proxied },
-  }) })).json();
-  if (init.error?.code && init.error.code !== "ok") return { success: false, error: `tiktok init: ${init.error.code} ${init.error.message ?? ""}` };
-  const publishId = init.data?.publish_id;
-  for (let i = 0; i < 40; i++) {
-    await sleep(5000);
-    const s = await (await fetch("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers: H, body: JSON.stringify({ publish_id: publishId }) })).json();
-    const st = s.data?.status;
-    if (st === "PUBLISH_COMPLETE") return { success: true, platformPostId: publishId, privacy };
-    if (st === "FAILED") return { success: false, error: `tiktok processing: ${s.data?.fail_reason ?? "unknown"}` };
-  }
-  return { success: true, platformPostId: publishId, privacy };
-}
-
-async function youtubeShort(conn: SocialConnection, y: { title: string; description: string; tags?: string[] }, videoUrl: string, ai: boolean): Promise<PublishResult> {
-  const bytes = new Uint8Array(await (await fetch(videoUrl)).arrayBuffer());
-  const meta = {
-    snippet: { title: y.title, description: y.description, tags: y.tags ?? [], categoryId: "22", defaultLanguage: "es", defaultAudioLanguage: "es" },
-    status: { privacyStatus: "public", selfDeclaredMadeForKids: false, containsSyntheticMedia: ai },
-  };
-  const b = `yt_${Date.now()}`, enc = new TextEncoder();
-  const head = enc.encode(`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: video/mp4\r\n\r\n`);
-  const tail = enc.encode(`\r\n--${b}--`);
-  const body = new Uint8Array(head.length + bytes.length + tail.length);
-  body.set(head, 0); body.set(bytes, head.length); body.set(tail, head.length + bytes.length);
-  const r = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status", {
-    method: "POST", headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": `multipart/related; boundary=${b}` }, body,
-  });
-  const d = await r.json();
-  return !r.ok || d.error ? { success: false, error: d.error?.message ?? `youtube HTTP ${r.status}` } : { success: true, platformPostId: d.id };
-}
-
-async function gbpPost(conn: SocialConnection, g: { summary: string; url?: string }, coverUrl: string): Promise<PublishResult> {
-  const loc = (conn.platformMetadata as GoogleBusinessMetadata | null)?.locationId ?? conn.platformUserId ?? "";
-  const body: Record<string, unknown> = { languageCode: "es", summary: g.summary, topicType: "STANDARD", media: [{ mediaFormat: "PHOTO", sourceUrl: coverUrl }] };
-  if (g.url) body.callToAction = { actionType: "LEARN_MORE", url: g.url };
-  const r = await fetch(`https://mybusiness.googleapis.com/v4/${loc}/localPosts`, {
-    method: "POST", headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  const d = await r.json().catch(() => ({}));
-  return !r.ok ? { success: false, error: d.error?.message ?? `google business HTTP ${r.status}` } : { success: true, platformPostId: d.name };
 }
 
 // ─── main ────────────────────────────────────────────────────────────────────
@@ -227,12 +95,9 @@ async function defaultUser(): Promise<string> {
   return rows[0].userId;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const file = args.find((a) => !a.startsWith("--"));
-  if (!file) throw new Error("usage: pnpm social:post <manifest.json> [--publish] [--only=a,b] [--force]");
-  const publish = args.includes("--publish"), force = args.includes("--force");
-  const only = args.find((a) => a.startsWith("--only="))?.slice(7).split(",") as SocialPlatform[] | undefined;
+/** Check (and with publish=true, post) one manifest. Also used by the Historias IUL engine. Returns the results file. */
+export async function postManifest(file: string, opts: { publish?: boolean; force?: boolean; only?: SocialPlatform[] } = {}): Promise<Results> {
+  const { publish = false, force = false, only } = opts;
   const manifestPath = resolve(file);
   const m: Manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const base = dirname(manifestPath);
@@ -292,7 +157,7 @@ async function main() {
   }
   if (!publish) {
     console.log("\nNothing was posted. Add --publish to post.");
-    return;
+    return results;
   }
 
   const videoUrl = results._media?.video ?? await hosted(abs(m.video)!, "video", "social-media/organic");
@@ -308,20 +173,14 @@ async function main() {
     let c = c0;
     try { c = await refreshTokenIfNeeded(c0); } catch (e) { console.warn(`  ${p}: token refresh failed (${(e as Error).message}); trying the stored token`); }
     console.log(`  ${p}: publishing…`);
-    const P = m.platforms;
-    let r: PublishResult & { privacy?: string };
+    let r: OrganicResult;
     try {
-      r = p === "facebook" ? await facebookReel(c, P.facebook!.caption, videoUrl)
-        : p === "instagram" ? await instagramReel(c, P.instagram!.caption, videoUrl, ai)
-        : p === "threads" ? await threadsVideo(c, P.threads!.text, videoUrl, ai)
-        : p === "tiktok" ? await tiktokVideo(c, P.tiktok!.caption, videoUrl, ai, P.tiktok!.privacy)
-        : p === "youtube" ? await youtubeShort(c, P.youtube!, videoUrl, ai)
-        : await gbpPost(c, P.google_business!, coverUrl!);
+      r = await publishOrganic(c, p, m.platforms, { videoUrl, coverUrl }, ai);
     } catch (e) {
       r = { success: false, error: (e as Error).message };
     }
     const now = new Date();
-    results[p] = r.success ? { status: "published", platformPostId: r.platformPostId, at: now.toISOString() } : { status: "failed", error: r.error, at: now.toISOString() };
+    results[p] = r.success ? { status: "published", platformPostId: r.platformPostId, permalink: r.permalink, at: now.toISOString() } : { status: "failed", error: r.error, at: now.toISOString() };
     writeFileSync(resultsPath, JSON.stringify(results, null, 2));
     await db.insert(socialScheduledPosts).values({
       id: nanoid(), userId, sanityPostId: `organic:${m.id}`, sanityPostTitle: m.title, platform: p,
@@ -331,6 +190,17 @@ async function main() {
     });
     console.log(`  ${p}: ${r.success ? `published ${r.platformPostId ?? ""}${r.privacy ? ` (${r.privacy})` : ""}` : `FAILED — ${r.error}`}`);
   }
+  return results;
 }
 
-main().then(() => process.exit(0)).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+async function main() {
+  const args = process.argv.slice(2);
+  const file = args.find((a) => !a.startsWith("--"));
+  if (!file) throw new Error("usage: pnpm social:post <manifest.json> [--publish] [--only=a,b] [--force]");
+  const only = args.find((a) => a.startsWith("--only="))?.slice(7).split(",") as SocialPlatform[] | undefined;
+  await postManifest(file, { publish: args.includes("--publish"), force: args.includes("--force"), only });
+}
+
+if (/social-post\.ts$/.test(process.argv[1] ?? "")) {
+  main().then(() => process.exit(0)).catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+}
