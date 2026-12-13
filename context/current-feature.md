@@ -2,6 +2,18 @@
 
 ## Status
 
+In progress: **Historias IUL daily engine** (branch `feature/historias-daily`, no migration, worked in the
+`isaacplans-historias` worktree, which is also where Task Scheduler runs it). Isaac's ask (2026-12-13): a new story
+video every day on every connected platform, best posting time, no per-episode approval. `scripts/historias/`:
+Claude writes + a second Claude call reviews a plan (bible, research digest, idea bank, history, recurring cast);
+code checks speech budgets, child rules, edit beats and banned wording (`rules.ts`); Gemini Pro image portraits and
+first frames; Omni 1080p scenes, each checked by Scribe alignment + Claude frame review (3 tries); audio-led edit on the
+24 fps grid; music bed; spoken AI disclosure; final transcript + Claude review; captions built by code (AI note early,
+licensed-agent line, IUL disclaimer, per-platform hashtags). Publishers moved from `scripts/social-post.ts` to
+`lib/social-publishing/organic.ts` (`postManifest` exported). Posting times from research: Threads/Google 12:00,
+others 21:00 ET. Anything that fails a check is held and Isaac gets a Telegram line; finished videos go to his
+Telegram (phone copy for WhatsApp Status: there is no official API to post Status).
+
 Built (merged to main 2026-12-13): **AI credits dashboard (`/es/admin/ai-credits`)** (branch `feature/ai-credits-dashboard`, no migration,
 worked in the `isaacplans-credits` worktree). Isaac's ask (2026-12-12): one admin page showing how much credit each AI
 tool has left and whether to top up, so the best tool is never swapped for a worse one because credits ran out.

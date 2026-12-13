@@ -1,0 +1,364 @@
+/**
+ * Plan → finished video. Each scene is generated, then checked: the dialogue against the script (Scribe +
+ * alignment) and the picture by Claude looking at frames. A failed scene is generated again with a fix.
+ * The edit is audio-led (the spoken lines decide the timing), b-roll covers lines when the plan says so,
+ * a music bed goes under, and a short spoken AI disclosure closes every episode.
+ */
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  AI_SPOKEN, FPS, IMAGE_USD, MAX_USD_PER_EPISODE, MUSIC_DIR, MUSIC_MOODS, NARRATORS, OMNI_USD_PER_SEC, BRAND_DIR,
+} from "./config";
+import { askOnce, imageBlock } from "./claude";
+import { music as makeMusic, scribe, tts, type Word } from "./eleven";
+import { GeminiRefusedError, imageGenerate, omniGenerate } from "./gemini";
+import {
+  buildVoice, contactSheet, extractAudio, finalRender, lufs, master, padStart, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
+} from "./media";
+import { alignLines, similarity, tokens, type LineSpan } from "./align";
+import { allLines, type CastMember, type Plan, type Scene } from "./planner";
+import { castIndex } from "./state";
+import { ensureDir, log, pool, Spend, writeJson } from "./util";
+import { VIDEO_MODEL_RULES } from "./rules";
+
+export class BudgetError extends Error {}
+export class HoldError extends Error {}
+
+type SceneResult = {
+  key: string; clip: string; dur: number; words: Word[]; spans: LineSpan[]; cuts: number[]; attempts: number;
+  interactionIds: string[]; qa: { audio: string; visual: string };
+};
+
+const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const VISUAL_SCHEMA = obj({ ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, prompt_fix: { type: "string" } });
+
+const describe = (c: CastMember) => `${c.name} (${c.kind === "child" ? `a ${c.age}-year-old ${c.gender === "male" ? "boy" : "girl"}` : `${c.age}-year-old ${c.gender === "male" ? "man" : "woman"}`}; ${c.look})`;
+const CLEAN = "Raw, unedited footage: the picture is completely clean, with nothing written or overlaid on it at any moment.";
+
+export async function produceEpisode(plan: Plan, folder: string, spend: Spend): Promise<{ video: string; phone: string; srt: string; qa: unknown; seconds: number }> {
+  const work = ensureDir(`${folder}/_trabajo`);
+  const gen = ensureDir(`${work}/gen`), qaDir = ensureDir(`${work}/qa`), out = ensureDir(`${work}/out`);
+  const cast = new Map(plan.cast.map((c) => [c.key, c]));
+  const charge = (what: string, usd: number) => {
+    if (!spend.canSpend(usd)) throw new BudgetError(`budget of $${MAX_USD_PER_EPISODE} reached before "${what}" (spent $${spend.total.toFixed(2)})`);
+    spend.add(what, usd);
+  };
+
+  // ── 1. portraits (adults only) ────────────────────────────────────────────
+  const portraits = new Map<string, string>();
+  const recurring = new Map(castIndex().map((c) => [c.key, c]));
+  for (const c of plan.cast.filter((x) => x.kind === "adult")) {
+    const p = `${ensureDir(`${work}/cast`)}/${c.key}.png`;
+    const rec = c.recurring ? recurring.get(c.key) : undefined;
+    if (rec && existsSync(rec.portrait)) { copyFileSync(rec.portrait, p); portraits.set(c.key, p); continue; }
+    if (!existsSync(p)) {
+      charge(`portrait ${c.key}`, IMAGE_USD);
+      await imageGenerate(`Photorealistic vertical portrait photograph taken with a good phone camera in soft natural window light: ${describe(c)}. Upper body, looking at the camera with a calm natural expression, real skin texture, a plain softly blurred home background. One person only. No text, no watermark, no logo, no jewelry with writing.`, [], p, "3:4");
+    }
+    portraits.set(c.key, p);
+  }
+  if (portraits.size) {
+    const check = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
+      "You check AI-generated character portraits before they are used as references for a video. Reject only real problems: not photorealistic, more than one person, visible text or watermark, deformed face or hands, or clearly not matching the description.",
+      VISUAL_SCHEMA,
+      [...[...portraits.keys()].flatMap((k) => [{ type: "text" as const, text: `${k}: ${describe(cast.get(k)!)}` }, imageBlock(portraits.get(k)!)]), { type: "text", text: "Are all portraits usable? List problems as '<key>: problem'." }],
+      "low");
+    spend.add("claude portrait check", check.usd);
+    for (const prob of check.data.ok ? [] : check.data.problems) {
+      const k = prob.split(":")[0].trim();
+      const c = cast.get(k);
+      if (!c || c.recurring) continue;
+      log(`  portrait ${k} redone: ${prob}`);
+      charge(`portrait ${k} (redo)`, IMAGE_USD);
+      await imageGenerate(`Photorealistic vertical portrait photograph, phone camera, soft natural light: ${describe(c)}. Upper body, facing the camera, plain blurred home background. One person only. No text. Avoid: ${prob}`, [], portraits.get(k)!, "3:4");
+    }
+  }
+
+  // ── 2. scenes ─────────────────────────────────────────────────────────────
+  const sceneResults = new Map<string, SceneResult>();
+  const order = [...plan.scenes].sort((a, b) => Number(a.kind === "broll") - Number(b.kind === "broll"));
+  await pool(order, 3, async (sc) => {
+    const cache = `${qaDir}/${sc.key}.result.json`;
+    if (existsSync(cache)) {
+      const r = JSON.parse(readFileSync(cache, "utf8")) as SceneResult;
+      if (existsSync(r.clip)) { log(`  ${sc.key}: reusing the take that already passed`); sceneResults.set(sc.key, r); return; }
+    }
+    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, charge, spend);
+    writeJson(cache, r);
+    sceneResults.set(sc.key, r);
+  });
+
+  // ── 3. edit ───────────────────────────────────────────────────────────────
+  const audioParts: AudioPart[] = [];
+  const videoParts: { src: string; t0: number; frames: number; still?: string }[] = [];
+  const gainFor = new Map<string, number>();
+  const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+  const voiceGain = async (src: string, t0: number, t1: number, target: number) => {
+    const k = `${src}|${target}`;
+    if (!gainFor.has(k)) gainFor.set(k, clamp(target - (await lufs(src, t0, t1)), -14, 14));
+    return gainFor.get(k)!;
+  };
+  const shotStart = (r: SceneResult, shot: number) => {
+    const bounds = [0, ...r.cuts];
+    const n = plan.scenes.find((s) => s.key === r.key)!.shots.length;
+    if (bounds.length >= n) return bounds[shot] ?? 0;
+    return (r.dur / n) * shot; // cuts not detected: equal parts
+  };
+  const shotLen = (r: SceneResult, shot: number) => {
+    const n = plan.scenes.find((s) => s.key === r.key)!.shots.length;
+    const bounds = r.cuts.length + 1 >= n ? [0, ...r.cuts, r.dur] : Array.from({ length: n + 1 }, (_, i) => (r.dur / n) * i);
+    return Math.max(0.5, (bounds[shot + 1] ?? r.dur) - (bounds[shot] ?? 0));
+  };
+  const shotUse = new Map<string, number>(); // seconds already shown of each shot (so a second use continues)
+  const pictureFrom = (scene: string, shot: number, frames: number) => {
+    const r = sceneResults.get(scene)!;
+    const k = `${scene}/${shot}`;
+    const used = shotUse.get(k) ?? 0;
+    const len = shotLen(r, shot);
+    const t0 = shotStart(r, shot) + 0.15 + (used + frames / FPS <= len - 0.2 ? used : 0);
+    shotUse.set(k, used + frames / FPS);
+    videoParts.push({ src: r.clip, t0, frames });
+  };
+
+  const beats = plan.edit;
+  for (let i = 0; i < beats.length; i++) {
+    const b = beats[i];
+    if (b.type === "line") {
+      const r = sceneResults.get(b.scene)!;
+      const span = r.spans[b.line];
+      const before = r.words.filter((w) => w.end <= span.start - 0.01).at(-1);
+      const after = r.words.find((w) => w.start >= span.end + 0.01);
+      let a = Math.max(0, span.start - 0.15, before ? before.end + 0.03 : 0);
+      let e = Math.min(r.dur - 0.05, span.end + 0.28 + b.hold, after ? after.start - 0.03 : Infinity);
+      const prev = beats[i - 1], next = beats[i + 1];
+      // consecutive lines of the same take play continuously (natural pauses, no cut)
+      if (prev?.type === "line" && prev.scene === b.scene && prev.line === b.line - 1 && !prev.hold) {
+        const pe = r.spans[prev.line].end + 0.28;
+        a = Math.min(a, Math.max(pe, before ? before.end + 0.03 : 0));
+      }
+      if (next?.type === "line" && next.scene === b.scene && next.line === b.line + 1 && !b.hold) {
+        const ns = r.spans[next.line].start - 0.15;
+        e = Math.max(e, Math.min(ns, r.dur - 0.05));
+      }
+      const frames = toFrames(e - a);
+      const g = await voiceGain(r.clip, Math.max(0, r.spans[0].start - 0.1), r.spans.at(-1)!.end + 0.1, -20);
+      audioParts.push({ src: r.clip, t0: a, frames, gainDb: g });
+      if (b.cover_scene) pictureFrom(b.cover_scene, b.cover_shot, frames);
+      else videoParts.push({ src: r.clip, t0: a, frames });
+    } else if (b.type === "picture") {
+      const sh = b.shots[0];
+      const r = sceneResults.get(sh.scene)!;
+      const frames = toFrames(b.seconds);
+      const start = shotStart(r, sh.shot) + 0.15;
+      const g = await voiceGain(r.clip, 0, r.dur, -30);
+      audioParts.push({ src: r.clip, t0: start, frames, gainDb: g });
+      pictureFrom(sh.scene, sh.shot, frames);
+    } else {
+      const nar = NARRATORS[b.narrator as keyof typeof NARRATORS];
+      const mp3 = `${gen}/narr_${i}.mp3`;
+      const t = await tts(b.text.replace(/:/g, ","), nar.id, nar.model, mp3);
+      const total = toFrames(t.seconds + 0.35);
+      audioParts.push({ src: mp3, t0: 0, frames: total, gainDb: await voiceGain(mp3, 0, t.seconds, -20) });
+      const per = Math.floor(total / b.shots.length);
+      b.shots.forEach((sh, j) => pictureFrom(sh.scene, sh.shot, j === b.shots.length - 1 ? total - per * (b.shots.length - 1) : per));
+    }
+  }
+
+  // closing: spoken AI disclosure over the last picture (continues if the take has more, else holds)
+  const aviso = `${ensureDir(BRAND_DIR)}/aviso_ia.mp3`, avisoPadded = `${BRAND_DIR}/aviso_ia_pausa.wav`;
+  if (!existsSync(aviso)) await tts(AI_SPOKEN, NARRATORS.narradora.id, NARRATORS.narradora.model, aviso, 11);
+  if (!existsSync(avisoPadded)) await padStart(aviso, avisoPadded, 0.5);
+  const avisoDur = (await probe(aviso)).dur;
+  const lead = toFrames(0.5), avisoFrames = toFrames(avisoDur + 0.9);
+  audioParts.push({ src: avisoPadded, t0: 0, frames: lead + avisoFrames, gainDb: await voiceGain(aviso, 0, avisoDur, -22) });
+  const last = videoParts.at(-1)!;
+  const lastEnd = last.t0 + last.frames / FPS;
+  const lastDur = (await probe(last.src)).dur;
+  if (lastDur - lastEnd >= (lead + avisoFrames) / FPS + 0.1) videoParts.push({ src: last.src, t0: lastEnd, frames: lead + avisoFrames });
+  else videoParts.push({ src: last.src, t0: lastEnd, frames: lead + avisoFrames, still: await still(last.src, Math.max(0, Math.min(lastEnd, lastDur) - 0.08), `${out}/hold.png`) });
+
+  const totalFrames = videoParts.reduce((n, p) => n + p.frames, 0);
+  const audioFrames = audioParts.reduce((n, p) => n + p.frames, 0);
+  if (Math.abs(totalFrames - audioFrames) > 1) throw new Error(`edit mismatch: ${totalFrames} picture frames vs ${audioFrames} audio frames`);
+  const seconds = totalFrames / FPS;
+  log(`  edit: ${videoParts.length} picture cuts, ${seconds.toFixed(1)}s`);
+
+  // ── 4. sound ──────────────────────────────────────────────────────────────
+  const voiceWav = await buildVoice(audioParts, `${out}/voice.wav`);
+  const bed = `${ensureDir(MUSIC_DIR)}/${plan.music}.mp3`;
+  if (!existsSync(bed)) { log(`  music bed "${plan.music}" (first use)`); await makeMusic(MUSIC_MOODS[plan.music], 120, bed); }
+  const mixWav = await master(voiceWav, bed, seconds, `${out}/mix.wav`);
+
+  // ── 5. picture ────────────────────────────────────────────────────────────
+  const segs: string[] = [];
+  for (let i = 0; i < videoParts.length; i++) {
+    const p = videoParts[i];
+    const f = `${out}/seg_${String(i).padStart(3, "0")}.mp4`;
+    await videoSegment(p.still ?? p.src, p.still ? 0 : p.t0, p.frames, f);
+    segs.push(f);
+  }
+  const final = `${folder}/${plan.slug}.mp4`;
+  await finalRender(segs, mixWav, final, seconds);
+
+  // ── 6. final check ────────────────────────────────────────────────────────
+  const heard = await scribe(await extractAudio(final, `${qaDir}/final.mp3`), `${qaDir}/final.scribe.json`);
+  const expected = [
+    ...beats.flatMap((b) => (b.type === "line" ? [allLines(plan.scenes.find((s) => s.key === b.scene)!)[b.line].text] : b.type === "narration" ? [b.text] : [])),
+    AI_SPOKEN,
+  ].join(" ");
+  const wordScore = similarity(tokens(expected), tokens(heard.words.map((w) => w.text).join(" ")));
+  const times = Array.from({ length: 12 }, (_, i) => (seconds * (i + 0.5)) / 12);
+  const sheet = await contactSheet(final, times, `${qaDir}/final_sheet.jpg`, 6, 220);
+  const review = await askOnce<{ approved: boolean; problems: string[]; notes: string }>(
+    `You are the last check before an AI-made story video for a licensed insurance agent goes public on six platforms with no human watching it first. Be strict about anything embarrassing or risky: visible text or watermarks, deformed people, a different actor replacing a character, a child shown inappropriately, anything violent or sexual, dialogue that doesn't match the story, compliance problems in the spoken words. Do not block for small artistic imperfections. Answer in JSON.`,
+    obj({ approved: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, notes: { type: "string" } }),
+    [
+      { type: "text", text: `Episode: «${plan.title}» — ${plan.logline}\nScript (expected speech): ${expected}\nWhat the final audio actually says (automatic transcript): ${heard.text}\nWord match score: ${wordScore.toFixed(2)} (1 = identical)\nLength: ${seconds.toFixed(1)}s. Twelve frames in order, left to right, top to bottom:` },
+      imageBlock(sheet),
+    ], "medium");
+  spend.add("claude final review", review.usd);
+  const qa = { wordScore, seconds, review: review.data, scenes: [...sceneResults.values()].map((r) => ({ key: r.key, attempts: r.attempts, qa: r.qa })) };
+  writeJson(`${folder}/qa.json`, qa);
+  if (wordScore < 0.8) throw new HoldError(`final audio does not match the script (score ${wordScore.toFixed(2)})`);
+  if (seconds < 35 || seconds > 110) throw new HoldError(`final length ${seconds.toFixed(0)}s is out of range`);
+  if (!review.data.approved) throw new HoldError(`final review: ${review.data.problems.join(" | ")}`);
+
+  // ── 7. extras ─────────────────────────────────────────────────────────────
+  const srt = `${folder}/${plan.slug}.srt`;
+  writeFileSync(srt, toSrt(heard.words));
+  const phone = await phoneCopy(final, `${folder}/${plan.slug}-telefono.mp4`);
+  return { video: final, phone, srt, qa, seconds };
+}
+
+async function makeScene(
+  sc: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
+  charge: (what: string, usd: number) => void, spend: Spend,
+): Promise<SceneResult> {
+  const people = sc.cast.map((k) => cast.get(k)!).filter(Boolean);
+  const adults = people.filter((c) => c.kind === "adult" && portraits.has(c.key));
+  const hasChild = people.some((c) => c.kind === "child");
+  const mode = hasChild && sc.mode === "first_frame" ? "reference" : sc.mode;
+  let fix = "";
+  let lastProblem = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const name = `${sc.key}_t${attempt}`;
+    let images: string[] = [];
+    let preamble = "";
+    if (mode === "first_frame") {
+      const frame = `${gen}/${name}_frame.png`;
+      charge(`first frame ${name}`, IMAGE_USD);
+      await imageGenerate(`Photorealistic vertical 9:16 film still, the opening frame of a scene. ${sc.setting}. ${sc.camera}. ${people.map(describe).join("; ")}. Use the attached portraits for each person's face, hair and clothes. ${sc.action.split(/(?<=\.)\s/)[0]} Natural light, cinematic, shot on a phone, real skin texture. No text, captions, watermark, logos or readable screens anywhere.${fix ? ` Avoid: ${fix}` : ""}`,
+        adults.map((c) => portraits.get(c.key)!), frame, "9:16");
+      images = [frame];
+      preamble = "Animate this exact image as the first frame of one continuous vertical video.";
+    } else if (mode === "reference" && adults.length) {
+      images = adults.map((c) => portraits.get(c.key)!);
+      preamble = adults.length === 1
+        ? `The attached photo is a character reference for ${adults[0].name}'s face, hair and clothes only; do not use it as the first frame.`
+        : `The attached photos are character references, in this order: ${adults.map((c) => c.name).join(", ")} (face, hair and clothes only); do not use them as the first frame.`;
+    }
+    const prompt = scenePrompt(sc, people, cast, preamble, sc.lines, sc.duration) + (fix ? ` Important: ${fix}` : "");
+    let clip: string, ids: string[] = [], dur: number;
+    try {
+      charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * sc.duration);
+      const r1 = await omniGenerate({ name, prompt, duration: sc.duration, images, resolution: "1080p" }, gen);
+      clip = r1.path; ids = [r1.interactionId];
+      if (sc.extension.used) {
+        charge(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * sc.extension.duration);
+        const ext = `Extend this video. Continue the same single shot seamlessly with no cut: the same people, place, light and voices. ${sc.extension.action} ` +
+          linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.`;
+        const r2 = await omniGenerate({ name: `${name}_ext`, prompt: ext, duration: sc.extension.duration, previous: r1.interactionId, resolution: "1080p" }, gen);
+        clip = r2.path; ids.push(r2.interactionId);
+      }
+      dur = (await probe(clip)).dur;
+    } catch (e) {
+      if (e instanceof GeminiRefusedError) {
+        lastProblem = `refused by the video model's safety filter: ${e.message.slice(0, 160)}`;
+        const rw = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
+          `The video model refused a scene prompt. Suggest how to rewrite the scene so it passes while keeping the story beat (one sentence of concrete changes in prompt_fix). Known triggers: ${VIDEO_MODEL_RULES}`,
+          VISUAL_SCHEMA, `Scene: ${JSON.stringify(sc)}\nRefusal: ${e.message.slice(0, 400)}`, "low");
+        spend.add("claude rewrite", rw.usd);
+        fix = rw.data.prompt_fix;
+        log(`  ${name}: refused; retrying with: ${fix}`);
+        continue;
+      }
+      throw e;
+    }
+
+    // audio check
+    let words: Word[] = [], spans: LineSpan[] = [], audioNote = "no dialogue";
+    const lines = allLines(sc);
+    if (lines.length) {
+      const tr = await scribe(await extractAudio(clip, `${qaDir}/${name}.mp3`), `${qaDir}/${name}.scribe.json`);
+      words = tr.words;
+      const al = alignLines(lines.map((l) => l.text), words);
+      spans = al.spans;
+      const bad = spans.filter((s) => s.score < 0.8);
+      audioNote = spans.map((s) => s.score.toFixed(2)).join(",");
+      if (bad.length) {
+        lastProblem = `dialogue not spoken as written: ${bad.map((s) => `line ${s.line} heard "${s.heard}"`).join("; ")}`;
+        fix = "Every character must say their exact words once, clearly, at a calm pace, and nobody adds other words.";
+        log(`  ${name}: ${lastProblem}`);
+        continue;
+      }
+    }
+    // picture check
+    const times = Array.from({ length: 8 }, (_, i) => (dur * (i + 0.5)) / 8);
+    const sheet = await contactSheet(clip, times, `${qaDir}/${name}_sheet.jpg`, 4, 260);
+    const refBlocks = adults.flatMap((c) => [{ type: "text" as const, text: `Reference for ${c.name}:` }, imageBlock(portraits.get(c.key)!)]);
+    const v = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
+      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for real problems: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; the wrong number of people; a character who clearly doesn't match their reference; a child shown in an inappropriate way; a setting or action that contradicts the description; glitches or melting. Small imperfections are fine. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
+      VISUAL_SCHEMA,
+      [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
+      "low");
+    spend.add(`claude check ${name}`, v.usd);
+    if (!v.data.ok) {
+      lastProblem = `picture: ${v.data.problems.join("; ")}`;
+      fix = v.data.prompt_fix;
+      log(`  ${name}: ${lastProblem}`);
+      continue;
+    }
+    const cuts = sc.kind === "broll" ? await sceneCuts(clip) : [];
+    log(`  ${name}: ok (${dur.toFixed(1)}s${lines.length ? `, lines ${audioNote}` : ""}${cuts.length ? `, ${cuts.length} cuts` : ""})`);
+    return { key: sc.key, clip, dur, words, spans, cuts, attempts: attempt, interactionIds: ids, qa: { audio: audioNote, visual: "ok" } };
+  }
+  throw new HoldError(`scene ${sc.key} failed 3 times: ${lastProblem}`);
+}
+
+function linesText(lines: Scene["lines"], cast: Map<string, CastMember>): string {
+  return lines.map((l) => {
+    const c = cast.get(l.speaker);
+    return `${c?.name ?? l.speaker} says in natural Latin American Spanish${c ? ` (${c.voice})` : ""}, ${l.delivery}, at a steady natural pace with short pauses, saying each phrase exactly once without repeating any words: ${l.text}`;
+  }).join(" Then ");
+}
+
+function scenePrompt(sc: Scene, people: CastMember[], cast: Map<string, CastMember>, preamble: string, lines: Scene["lines"], duration: number): string {
+  if (sc.kind === "broll") {
+    const n = sc.shots.length;
+    return `${preamble} Vertical 9:16 cinematic montage of ${n} shots of about ${Math.round(duration / n)} seconds each, separated by hard cuts. ${sc.setting}.` +
+      `${people.length ? ` The same people throughout: ${people.map(describe).join("; ")}.` : ""} ${sc.shots.map((s, i) => `Shot ${i + 1}: ${s}`).join(" ")} ` +
+      `No dialogue, nobody speaks. ${CLEAN} Audio: only ${sc.ambience}; no music, no voices.`.trim();
+  }
+  const voices = [...new Set(lines.map((l) => cast.get(l.speaker)?.name ?? l.speaker))].join(" and ");
+  return `${preamble} New scene, vertical 9:16, cinematic and natural, ${sc.camera}. ${sc.setting}. In the scene: ${people.map(describe).join("; ")}. ${sc.action} ` +
+    `${linesText(lines, cast)} Faces clearly visible and well lit. ${CLEAN} Audio: only ${voices}'s voice${lines.length > 1 ? "s" : ""} and ${sc.ambience}; no music.`.trim();
+}
+
+function toSrt(words: Word[], maxChars = 34): string {
+  const cues: Word[][] = [];
+  let cur: Word[] = [];
+  words.forEach((w, i) => {
+    cur.push(w);
+    const nx = words[i + 1];
+    if (!nx || /[.?!]$/.test(w.text) || cur.map((x) => x.text).join(" ").length + 1 + nx.text.length > maxChars || nx.start - w.end > 0.6) { cues.push(cur); cur = []; }
+  });
+  const ts = (t: number) => {
+    const ms = Math.round(Math.max(0, t) * 1000);
+    const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000);
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`;
+  };
+  return cues.map((c, i) => {
+    const end = Math.min(c.at(-1)!.end + 0.15, cues[i + 1]?.[0].start ?? Infinity) - 0.02;
+    return `${i + 1}\n${ts(c[0].start)} --> ${ts(Math.max(end, c[0].start + 0.3))}\n${c.map((w) => w.text).join(" ")}\n`;
+  }).join("\n");
+}
+
