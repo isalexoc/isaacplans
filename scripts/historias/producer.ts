@@ -12,7 +12,7 @@ import { askOnce, imageBlock } from "./claude";
 import { music as makeMusic, scribe, tts, type Word } from "./eleven";
 import { GeminiRefusedError, imageGenerate, omniGenerate } from "./gemini";
 import {
-  buildVoice, contactSheet, extractAudio, finalRender, lufs, master, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
+  buildVoice, contactSheet, extractAudio, finalRender, fitUnder, lufs, master, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
 } from "./media";
 import { alignLines, similarity, tokens, type LineSpan } from "./align";
 import { allLines, type CastMember, type Plan, type Scene } from "./planner";
@@ -207,6 +207,8 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
   }
   const final = `${folder}/${plan.slug}.mp4`;
   await finalRender(segs, mixWav, final, seconds);
+  const mb = await fitUnder(final, 95, seconds);
+  log(`  final file: ${mb.toFixed(1)} MB`);
 
   // ── 6. final check ────────────────────────────────────────────────────────
   const heard = await scribe(await extractAudio(final, `${qaDir}/final.mp3`), `${qaDir}/final.scribe.json`);
