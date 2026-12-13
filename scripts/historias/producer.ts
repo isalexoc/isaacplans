@@ -21,6 +21,8 @@ import { ensureDir, log, pool, Spend, writeJson } from "./util";
 import { VIDEO_MODEL_RULES } from "./rules";
 
 export class BudgetError extends Error {}
+/** Run a paid generation: budget check first, cost recorded only when Google delivered. */
+type Billed = <T>(what: string, usd: number, fn: () => Promise<T>) => Promise<T>;
 export class HoldError extends Error {}
 
 type SceneResult = {
@@ -38,9 +40,21 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
   const work = ensureDir(`${folder}/_trabajo`);
   const gen = ensureDir(`${work}/gen`), qaDir = ensureDir(`${work}/qa`), out = ensureDir(`${work}/out`);
   const cast = new Map(plan.cast.map((c) => [c.key, c]));
-  const charge = (what: string, usd: number) => {
-    if (!spend.canSpend(usd)) throw new BudgetError(`budget of $${MAX_USD_PER_EPISODE} reached before "${what}" (spent $${spend.total.toFixed(2)})`);
-    spend.add(what, usd);
+  /**
+   * Budget check first; the cost is recorded only once Google made the thing. A request Google rejects
+   * (an invalid one, or a refusal before generating) isn't billed; a video it generated and then blocked
+   * for safety is counted, to stay on the safe side.
+   */
+  const billed: Billed = async (what, usd, fn) => {
+    if (!spend.canSpend(usd)) throw new BudgetError(`budget of ${MAX_USD_PER_EPISODE} reached before "${what}" (spent ${spend.total.toFixed(2)})`);
+    try {
+      const r = await fn();
+      spend.add(what, usd);
+      return r;
+    } catch (e) {
+      if (e instanceof GeminiRefusedError && /filtered out|was filtered/i.test(e.message)) spend.add(`${what} (blocked by the safety filter)`, usd);
+      throw e;
+    }
   };
 
   // ── 1. portraits (adults only) ────────────────────────────────────────────
@@ -51,8 +65,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
     const rec = c.recurring ? recurring.get(c.key) : undefined;
     if (rec && existsSync(rec.portrait)) { copyFileSync(rec.portrait, p); portraits.set(c.key, p); continue; }
     if (!existsSync(p)) {
-      charge(`portrait ${c.key}`, IMAGE_USD);
-      await imageGenerate(`Photorealistic vertical portrait photograph taken with a good phone camera in soft natural window light: ${describe(c)}. Upper body, looking at the camera with a calm natural expression, real skin texture, a plain softly blurred home background. One person only. No text, no watermark, no logo, no jewelry with writing.`, [], p, "3:4");
+      await billed(`portrait ${c.key}`, IMAGE_USD, () => imageGenerate(`Photorealistic vertical portrait photograph taken with a good phone camera in soft natural window light: ${describe(c)}. Upper body, looking at the camera with a calm natural expression, real skin texture, a plain softly blurred home background. One person only. No text, no watermark, no logo, no jewelry with writing.`, [], p, "3:4"));
     }
     portraits.set(c.key, p);
   }
@@ -68,8 +81,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
       const c = cast.get(k);
       if (!c || c.recurring) continue;
       log(`  portrait ${k} redone: ${prob}`);
-      charge(`portrait ${k} (redo)`, IMAGE_USD);
-      await imageGenerate(`Photorealistic vertical portrait photograph, phone camera, soft natural light: ${describe(c)}. Upper body, facing the camera, plain blurred home background. One person only. No text. Avoid: ${prob}`, [], portraits.get(k)!, "3:4");
+      await billed(`portrait ${k} (redo)`, IMAGE_USD, () => imageGenerate(`Photorealistic vertical portrait photograph, phone camera, soft natural light: ${describe(c)}. Upper body, facing the camera, plain blurred home background. One person only. No text. Avoid: ${prob}`, [], portraits.get(k)!, "3:4"));
     }
     // The text and the portrait must describe the same person: when they disagree (Ep03: "black hair" vs a
     // graying portrait) the video model follows one in some scenes and the other in others. Rewrite each
@@ -97,7 +109,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
       const r = JSON.parse(readFileSync(cache, "utf8")) as SceneResult;
       if (existsSync(r.clip)) { log(`  ${sc.key}: reusing the take that already passed`); sceneResults.set(sc.key, r); return; }
     }
-    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, charge, spend);
+    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, billed, spend);
     writeJson(cache, r);
     sceneResults.set(sc.key, r);
   });
@@ -241,7 +253,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
 
 async function makeScene(
   sc: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
-  charge: (what: string, usd: number) => void, spend: Spend,
+  billed: Billed, spend: Spend,
 ): Promise<SceneResult> {
   const people = sc.cast.map((k) => cast.get(k)!).filter(Boolean);
   const adults = people.filter((c) => c.kind === "adult" && portraits.has(c.key));
@@ -280,9 +292,8 @@ async function makeScene(
         let preamble = "";
         if (mode === "first_frame") {
           const frame = `${gen}/${name}_frame.png`;
-          charge(`first frame ${name}`, IMAGE_USD);
-          await imageGenerate(`Photorealistic vertical 9:16 film still, the opening frame of a scene. ${sc.setting}. ${sc.camera}. ${people.map(describe).join("; ")}. Use the attached portraits for each person's face, hair and clothes. ${sc.action.split(/(?<=\.)\s/)[0]} Natural light, cinematic, shot on a phone, real skin texture. No text, captions, watermark, logos or readable screens anywhere.${fix ? ` Avoid: ${fix}` : ""}`,
-            adults.map((c) => portraits.get(c.key)!), frame, "9:16");
+          await billed(`first frame ${name}`, IMAGE_USD, () => imageGenerate(`Photorealistic vertical 9:16 film still, the opening frame of a scene. ${sc.setting}. ${sc.camera}. ${people.map(describe).join("; ")}. Use the attached portraits for each person's face, hair and clothes. ${sc.action.split(/(?<=\.)\s/)[0]} Natural light, cinematic, shot on a phone, real skin texture. No text, captions, watermark, logos or readable screens anywhere.${fix ? ` Avoid: ${fix}` : ""}`,
+            adults.map((c) => portraits.get(c.key)!), frame, "9:16"));
           images = [frame];
           preamble = "Animate this exact image as the first frame of one continuous vertical video.";
         } else if (mode === "reference" && adults.length) {
@@ -293,16 +304,14 @@ async function makeScene(
         }
         const baseSec = Math.min(15, sc.duration + baseBoost);
         const prompt = scenePrompt(sc, people, cast, preamble, sc.lines, baseSec) + (fix ? ` Important: ${fix}` : "");
-        charge(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * baseSec);
-        r1 = await omniGenerate({ name, prompt, duration: baseSec, images, resolution: "1080p" }, gen);
+        r1 = await billed(`omni ${name}`, OMNI_USD_PER_SEC["1080p"] * baseSec, () => omniGenerate({ name, prompt, duration: baseSec, images, resolution: "1080p" }, gen));
       }
       clip = r1.path; ids = [r1.interactionId];
       if (sc.extension.used) {
         const extSec = Math.min(10, sc.extension.duration + extBoost);
-        charge(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * extSec);
         const ext = `Extend this video. Continue the same single shot seamlessly with no cut: the same people, place, light and voices. ${sc.extension.action} ` +
           linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.`;
-        const r2 = await omniGenerate({ name: `${name}_ext`, prompt: ext, duration: extSec, previous: r1.interactionId, resolution: "1080p" }, gen);
+        const r2 = await billed(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * extSec, () => omniGenerate({ name: `${name}_ext`, prompt: ext, duration: extSec, previous: r1.interactionId, resolution: "1080p" }, gen));
         clip = r2.path; ids.push(r2.interactionId);
       }
       dur = (await probe(clip)).dur;
