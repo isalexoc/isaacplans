@@ -3,7 +3,7 @@
  * balance (read in their console) or a top-up, and the estimate subtracts what the series spent since.
  * Runway = estimated balance ÷ average cost of a finished episode; one episode airs per day.
  */
-import { fromMicros, ledgerFor, listEpisodes, providerSpendAfter, spendByEpisode, spendSince, type EpisodeRow, type SpendProvider } from "./store";
+import { fromMicros, ledgerFor, listEpisodes, providerSpendAfter, spendByEpisode, type EpisodeRow, type SpendProvider } from "./store";
 
 export const PREPAID: { provider: "gemini" | "anthropic"; label: string; usedFor: string; topUpUrl: string; fallbackPerEpisode: number }[] = [
   { provider: "gemini", label: "Gemini", usedFor: "Video (Omni) e imágenes de los personajes", topUpUrl: "https://aistudio.google.com/billing", fallbackPerEpisode: 14 },
@@ -35,7 +35,14 @@ export async function seriesProjection(): Promise<SeriesProjection> {
   // Average per finished episode over the last 30 days of spend, held attempts included (they are part of the real
   // cost). Only episodes the engine recorded spend for count (Ep01 was made by hand: no cost data).
   const since30 = addDays(new Date(), -30);
-  const last30 = await spendSince(since30);
+  // Series episodes only: other videos made with the same keys (e.g. a one-off for Ysmael) still lower the
+  // balance estimate below, but not the series' averages and totals.
+  const sumBy = (from: Date) => {
+    const out: Record<SpendProvider, number> = { gemini: 0, anthropic: 0, elevenlabs: 0, other: 0 };
+    for (const e of episodes) if (e.createdAt > from) for (const [p, v] of Object.entries(byEp.get(e.id) ?? {})) out[p as SpendProvider] += v;
+    return out;
+  };
+  const last30 = sumBy(since30);
   const finished30 = episodes.filter((e) => (e.status === "ready" || e.status === "published") && e.createdAt > since30 && byEp.has(e.id)).length;
   const perProvider = (p: SpendProvider, fallback: number) => {
     if (finished30 > 0 && last30[p] > 0) return { usd: last30[p] / finished30, fromData: true };
@@ -68,7 +75,7 @@ export async function seriesProjection(): Promise<SeriesProjection> {
   const allProviders = (["gemini", "anthropic", "elevenlabs", "other"] as SpendProvider[]);
   const avgEpisodeUsd = runway.reduce((s, r) => s + r.perEpisodeUsd, 0);
   const monthStart = new Date(`${nyDate(new Date()).slice(0, 8)}01T05:00:00Z`);
-  const month = await spendSince(monthStart);
+  const month = sumBy(monthStart);
   return {
     runway,
     avgEpisodeUsd,
