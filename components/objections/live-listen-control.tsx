@@ -15,7 +15,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ScriptLang } from "@/components/presentation-scripts/script-portable-text";
-import type { ListenStatus } from "@/hooks/use-live-objection-listener";
+import type { ListenEnded, ListenStatus } from "@/hooks/use-live-objection-listener";
+import { END_COPY } from "@/components/objections/live-listen-copy";
 
 /**
  * Arming live listening.
@@ -28,6 +29,9 @@ import type { ListenStatus } from "@/hooks/use-live-objection-listener";
  *
  * The second half is the Chrome picker, in the picker's own words. Getting this wrong is the
  * single most likely reason the feature appears dead: a Window share never carries audio at all.
+ * There are two right answers, depending on where the call's sound plays: the GoHighLevel
+ * softphone plays inside a Chrome TAB, while Kixie (an extension with its own window) or a desktop
+ * dialer does not — for those, Entire Screen with "system audio" is what carries the client.
  */
 
 const DISCLOSURE = {
@@ -48,21 +52,24 @@ const RULES = {
 
 const SHARING_STEPS = {
   en: [
-    'Stay on the "Chrome Tab" pane — a window share has no audio at all.',
-    "Pick the tab your call audio is playing in.",
-    'Leave "Also share tab audio" ticked.',
+    'Calling from the CRM in Chrome: "Chrome Tab" pane → the CRM tab → leave "Also share tab audio" ticked.',
+    'Calling from Kixie or any other dialer: "Entire Screen" pane → tick "Also share system audio".',
+    "Never the \"Window\" pane: a window share has no audio at all.",
   ],
   es: [
-    'Quédate en la pestaña "Pestaña de Chrome" — compartir una ventana no lleva audio.',
-    "Elige la pestaña donde suena la llamada.",
-    'Deja marcado "Compartir también el audio de la pestaña".',
+    "Si llamas desde el CRM en Chrome: «Pestaña de Chrome» → la pestaña del CRM → deja marcado «Compartir también el audio de la pestaña».",
+    "Si llamas desde Kixie u otro marcador: «Pantalla completa» → marca «Compartir también el audio del sistema».",
+    "Nunca «Ventana»: compartir una ventana no lleva audio.",
   ],
 };
 
 interface LiveListenControlProps {
   language: ScriptLang;
   status: ListenStatus;
-  error: string | null;
+  /** True while armed, including connecting and reconnecting: the button is then Stop. */
+  listening: boolean;
+  /** Shown here only when it failed to START; a mid-call end is shown in the dock instead. */
+  ended: ListenEnded | null;
   onArm: () => void;
   onStop: () => void;
 }
@@ -70,13 +77,14 @@ interface LiveListenControlProps {
 export default function LiveListenControl({
   language,
   status,
-  error,
+  listening,
+  ended,
   onArm,
   onStop,
 }: LiveListenControlProps) {
   const [confirming, setConfirming] = useState(false);
-  const listening = status === "listening";
   const starting = status === "starting";
+  const error = ended && !ended.midCall ? END_COPY[ended.reason][language] : null;
 
   return (
     <div className="flex flex-col items-end gap-1">

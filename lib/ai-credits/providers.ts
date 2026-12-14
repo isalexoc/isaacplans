@@ -11,6 +11,7 @@
  * Server-only.
  */
 import "server-only";
+import { probeLiveListening } from "@/lib/live-objections/health";
 
 export type CreditStatus = "ok" | "low" | "empty" | "error" | "manual" | "not_configured";
 
@@ -57,7 +58,7 @@ function errorReport(b: ReturnType<typeof base>, err: unknown): CreditReport {
 // ─── balance checks ──────────────────────────────────────────────────────────
 
 async function elevenlabs(): Promise<CreditReport> {
-  const b = base("elevenlabs", "ElevenLabs", "Voces en español de los videos, transcripción (Scribe) y música",
+  const b = base("elevenlabs", "ElevenLabs", "Voces en español de los videos, transcripción (Scribe), música y la escucha en vivo de objeciones",
     "balance", { topUpUrl: "https://elevenlabs.io/app/subscription", consoleUrl: "https://elevenlabs.io/app/usage" });
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return { ...b, status: "not_configured", headline: "Sin clave" };
@@ -214,6 +215,9 @@ async function anthropic(): Promise<CreditReport> {
 export const PROVIDERS: { id: string; check: () => Promise<CreditReport> }[] = [
   { id: "gemini", check: gemini },
   { id: "elevenlabs", check: elevenlabs },
+  // Not a balance of its own (it spends ElevenLabs credit): an end-to-end check that live objection
+  // listening will work on the next call, plus how many hours of listening the credit covers.
+  { id: "live-objections", check: probeLiveListening },
   { id: "heygen", check: heygen },
   { id: "openai", check: openai },
   { id: "anthropic", check: anthropic },

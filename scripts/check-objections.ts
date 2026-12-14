@@ -10,9 +10,13 @@
  *   pnpm check:objections                          coverage for every product, both languages
  *   pnpm check:objections --lob iul --lang es      one product
  *   pnpm check:objections --phrase "no puedo pagar eso" --lob iul
+ *   pnpm check:objections --lob iul --lang es --with additions.json
+ *       what-if: merges proposed triggers ({ "<objection _id>": { "es": [...], "en": [...] } })
+ *       into the corpus IN MEMORY before checking, so a trigger pass is measured before it is written
  *
  * Read-only. No writes, no calls, no audio.
  */
+import { readFileSync } from "node:fs";
 
 import "dotenv/config";
 import { client } from "@/sanity/lib/client";
@@ -143,6 +147,17 @@ function fires(objections: Objection[], lob: string, lang: Lang, text: string) {
 
 async function main() {
   const objections = await client.fetch<Objection[]>(OBJECTIONS_QUERY);
+  const withFile = arg("with");
+  if (withFile) {
+    const additions = JSON.parse(readFileSync(withFile, "utf8")) as Record<string, { es?: string[]; en?: string[] }>;
+    for (const [id, add] of Object.entries(additions)) {
+      const target = objections.find((o) => o._id === id);
+      if (!target) throw new Error(`--with: no published objection with _id ${id}`);
+      target.triggersEs = [...(target.triggersEs ?? []), ...(add.es ?? [])];
+      target.triggersEn = [...(target.triggersEn ?? []), ...(add.en ?? [])];
+    }
+    console.log(`(what-if: ${Object.keys(additions).length} objections with proposed triggers merged in memory)`);
+  }
   const byId = new Map(objections.map((o) => [o._id, o]));
   const title = (id: string, lang: Lang) => objectionTitle(byId.get(id)!, lang) || byId.get(id)?.titleEn || id;
 

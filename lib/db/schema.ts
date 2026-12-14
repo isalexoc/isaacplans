@@ -1757,3 +1757,30 @@ export const aiCreditLedger = pgTable("ai_credit_ledger", {
 }, (t) => ({
   providerIdx: index("ai_credit_ledger_provider_idx").on(t.provider, t.createdAt),
 }));
+
+/**
+ * Live objection listening: one row per session, health only (lib/live-objections/session-types.ts).
+ * Durations, counts and error codes so /admin/ai-credits can say whether the tool has been holding
+ * up on real calls. Never transcript text, never anything the client said.
+ */
+export const liveListenSessions = pgTable("live_listen_sessions", {
+  id:              text("id").primaryKey(),                     // random, made in the browser
+  userId:          text("user_id").notNull(),                   // Clerk id of the agent listening
+  lob:             text("lob"),
+  language:        text("language"),
+  surface:         text("surface"),                             // browser|monitor|window
+  startedAt:       timestamp("started_at").notNull(),
+  lastSeenAt:      timestamp("last_seen_at").notNull(),         // last report (heartbeat every 5 min)
+  endedAt:         timestamp("ended_at"),
+  endReason:       text("end_reason"),                          // LiveStopReason; null = no end report yet
+  listenedMs:      integer("listened_ms").notNull().default(0),
+  connectedMs:     integer("connected_ms").notNull().default(0),
+  longestDeafMs:   integer("longest_deaf_ms").notNull().default(0),
+  reconnects:      integer("reconnects").notNull().default(0),
+  drops:           integer("drops").notNull().default(0),
+  objectionsFired: integer("objections_fired").notNull().default(0),
+  heardAudio:      boolean("heard_audio").notNull().default(false),
+  lastError:       text("last_error"),
+}, (t) => ({
+  startedIdx: index("live_listen_sessions_started_idx").on(t.startedAt),
+}));

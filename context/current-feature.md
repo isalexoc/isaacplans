@@ -2,6 +2,55 @@
 
 ## Status
 
+Built (merged to main 2026-12-14): **Live objection listening that lasts a 2-hour IUL call** (branch `feature/live-call-reliability`,
+migration `0051_live_listen_sessions`, worked in the `isaacplans-live-calls` worktree because the main folder holds the
+paused newsletter fix). Isaac's ask (2026-12-14): "sometimes it works, sometimes it doesn't" on /presentations live
+listening; an IUL sale can run 2 hours and it must work every time whatever it costs; show it on the AI credits page.
+- **Audit — why it failed** (all in the old `hooks/use-live-objection-listener.ts`): a hard-coded 60-minute stop (the
+  env cap was ignored, and was also 60 in Vercel); a stop after 10 minutes of the client being quiet (normal while Isaac
+  presents); reconnect gave up after 3 tries, or after ONE failed token request; no dead-socket detection (a socket can
+  sit "open" for minutes after the network died); all timers on setTimeout, which Chrome throttles to ~1/min in a
+  background tab — and the page IS in the background while he is on the call tab; token requests used the page's cookie,
+  which can be stale after an hour in the background; the share's audio could stop delivering frames and the vendor
+  closes after 15 s without a message; switching EN/ES mid-call kept transcribing the old language; an objection could
+  fire only once per session; and every one of these ended silently (the dock just vanished).
+- **`lib/live-objections/engine.ts`** (new, plain class; the hook is now a thin bridge): never stops on its own except
+  share ended, `LIVE_OBJECTIONS_MAX_SESSION_HOURS` (default 6, min 3; the old `_MINUTES` var is ignored on purpose), an
+  hour of total silence, or configuration no retry can fix. Everything else reconnects forever (0.5→10 s backoff; 30 s
+  when ElevenLabs reports `quota_exceeded`, so a top-up mid-call resumes it). `keepalive_interval_ms=2000` (verified
+  accepted) + 12 s liveness check; 15 s connect timeout; fresh Clerk token as Bearer on every token request; health
+  checks driven by the audio frames and vendor keepalives instead of timers (worklet routed through a zero-gain node so
+  Chrome always renders it; worklet emits silence when the track delivers nothing, `?v=2`); language switch reconnects
+  in the new language; fast-changing values (level, diagnostics) moved out of React state into stores.
+- **Matcher**: the same objection may fire again after 3 minutes (`REFIRE_MS`); 20 s of silence starts a fresh window
+  (`STALE_CONTEXT_MS`) so an old objection cannot re-fire on the next "sí".
+- **UI**: dock shows Connecting / Listening (5-bar meter of the client's voice) / Reconnecting (with the reason), an
+  out-of-credit banner with a top-up link, a "no sound yet — you probably shared the wrong thing" hint after 45 s, and a
+  red notice with «Empezar de nuevo» when it ends mid-call. Consent dialog now gives two share paths: CRM call → Chrome
+  Tab + tab audio; Kixie or any other dialer → Entire Screen + system audio.
+- **Health on /admin/ai-credits**: `live-objections` card = real end-to-end check (mints a token AND opens a Scribe
+  socket, no audio, free; also in the daily Telegram alert), hours of listening the ElevenLabs credit covers, and the
+  month's `scribe_v2_realtime` credits from `/v1/usage/character-stats?breakdown_type=model`. Below the cards: last 30
+  days of sessions from `live_listen_sessions` (durations, reconnects, longest deaf stretch, why it ended; no
+  transcript) via `POST /api/admin/live-objections/session` (start, every 5 min, end).
+- **Verified**: tsc; engine bundled into a scratch harness in headless Chrome against the REAL ElevenLabs socket with a
+  synthetic call tab (TTS clip every 20 s): card in 6.5 s; vendor close → listening again in 0.8 s; dead socket → 1.1 s;
+  token server failing 4× → kept retrying, recovered; EN/ES switch → 0.3 s; same objection re-fired after 3 min; session
+  report correct. Probe + missing-table path run against live accounts.
+- **Trigger coverage (the other half of "sometimes")**: `pnpm check:objections --lob iul --lang es` = 7/35 everyday
+  phrasings fire (EN 16/23). "Déjame pensarlo" missed because its only trigger was typed "Déjame pernsarlo"; usted forms
+  were absent. `check:objections` got a `--with <json>` what-if mode; `enrich:triggers` got a `DECEMBER_2026_IUL_ES`
+  block (+84 Spanish phrases on 8 IUL objections), measured 7/35 → 26/35 with no chatter false positives (held-out
+  phrasings: 11/17). Written to Sanity 2026-12-14 with Isaac's OK; live re-audit 26/35. No IUL objection exists for
+  already-insured, "who gave you my number", just-shopping, personal info: needs written IUL answers. Pre-existing FE/es
+  false positive: "cuánto sería al mes" fires "¿Esto es gratis…?" via trigger "cuanto seria".
+- **Also**: `/presentations` added to lib/private-pages.ts (the page now shows what the client says; the CRM chat bubble
+  covered the dock's Stop button; no third-party scripts during calls). ElevenLabs realtime ≈ 660 credits/h on payg
+  (measured twice from the usage API), `SCRIBE_REALTIME_CREDITS_PER_HOUR`.
+- **Done 2026-12-14 with Isaac's OK**: `pnpm db:migrate 0051` applied (dashboard reads the table), Sanity trigger pass
+  written, merged to main and pushed. **Still needs**: a real call with Kixie to confirm Entire Screen + system audio
+  carries the client; IUL answers for the four uncovered objection kinds; decision on a Claude meaning-based matcher.
+
 In progress: **Historias IUL daily engine** (branch `feature/historias-daily`, no migration, worked in the
 `isaacplans-historias` worktree, which is also where Task Scheduler runs it). Isaac's ask (2026-12-13): a new story
 video every day on every connected platform, best posting time, no per-episode approval. `scripts/historias/`:

@@ -6,7 +6,7 @@
  * file under lib/ would be compiled into the page bundle and there would be nothing at a URL to
  * fetch, and `import` inside a worklet module is unsupported in Chrome. Same-origin out of public/
  * rather than a blob: URL, so there is nothing to whitelist if a CSP is ever added to this app.
- * The `?v=` cache-buster lives in hooks/use-live-objection-listener.ts — bump it when you edit
+ * The `?v=` cache-buster lives in hooks/use-live-objection-listener.ts (now v=2) — bump it when you edit
  * this file, or the CDN will keep serving the copy already in the browser's HTTP cache.
  *
  * WHY AudioWorklet AND NOT ScriptProcessorNode
@@ -43,12 +43,18 @@ class Pcm16Forwarder extends AudioWorkletProcessor {
     if (this.stopped) return false;
 
     const channel = inputs[0] && inputs[0][0];
-    // A muted or momentarily-ended track delivers an empty input. Stay alive: display capture goes
-    // briefly quiet during Chrome's "share this tab instead" surface switch and then comes back.
-    if (!channel || channel.length === 0) return true;
+    // A muted or momentarily-ended track delivers an empty input — display capture goes briefly
+    // quiet during Chrome's "share this tab instead" surface switch, and some tabs stop delivering
+    // samples while nothing plays. Stay alive AND keep the frame clock running with digital
+    // silence: ElevenLabs closes a socket after 15 s without a client message, and the listener's
+    // health checks run off these frames, so a gap here used to cost a reconnect (or, before the
+    // reconnect fixes, the whole session).
+    const hasInput = Boolean(channel && channel.length > 0);
+    const length = hasInput ? channel.length : 128;
 
-    for (let i = 0; i < channel.length; i += 1) {
-      const sample = channel[i] > 1 ? 1 : channel[i] < -1 ? -1 : channel[i];
+    for (let i = 0; i < length; i += 1) {
+      const raw = hasInput ? channel[i] : 0;
+      const sample = raw > 1 ? 1 : raw < -1 ? -1 : raw;
       const magnitude = sample < 0 ? -sample : sample;
       if (magnitude > this.peak) this.peak = magnitude;
 

@@ -164,6 +164,71 @@ const ADDITIONS: Record<string, Add> = {
   },
 };
 
+/**
+ * December 2026 audit (live listening on 2-hour IUL calls): `pnpm check:objections --lob iul --lang es`
+ * measured only 7 of 35 everyday Spanish phrasings firing on the IUL tab — "déjame pensarlo" missed
+ * because the only trigger for it was typed "Déjame pernsarlo", and usted forms ("llámeme",
+ * "mándeme") were absent. Measured with `--with` before writing: 7/35 → 26/35, no chatter
+ * false positives. The remaining misses (already insured, "who gave you my number", just shopping,
+ * personal info) have no IUL objection to attach to: that needs a written IUL answer, not a trigger.
+ */
+const DECEMBER_2026_IUL_ES: Record<string, Add> = {
+  "176d6ab9-7530-4ccc-ae23-65209b8d8568": {
+    es: ["dejame pensarlo", "dejeme pensarlo", "lo voy a pensar", "lo tengo que pensar", "voy a pensarlo",
+         "necesito tiempo para pensarlo", "deme unos dias", "dame unos dias", "chance de pensarlo",
+         "tiempo de pensarlo", "lo pienso y le aviso", "lo pienso y te aviso", "lo tengo que analizar",
+         "lo voy a analizar", "dejeme analizarlo"],
+  },
+  "5ee6f724-7f33-496e-a2ea-a99f7d45b645": {
+    es: ["consultarlo con mi esposa", "consultarlo con mi esposo", "consultarlo con mi familia",
+         "consultarlo con mis hijos", "consultarlo con mi senora", "hablarlo con mi esposa",
+         "hablarlo con mi esposo", "hablarlo con mi senora", "lo hablo con mi esposa", "lo hablo con mi esposo",
+         "preguntarle a mi esposa", "preguntarle a mi esposo", "preguntarle a mis hijos",
+         "le pregunto a mi esposa", "le pregunto a mi esposo", "le pregunto a mis hijos",
+         "hablar con mis hijos", "lo tengo que hablar con mi esposa", "lo tengo que hablar con mi esposo"],
+  },
+  "ece551b2-01b2-40f7-ae8d-593978421656": {
+    es: ["no puedo pagar eso", "no tengo dinero para eso", "ahorita no tengo dinero", "no me alcanza",
+         "no me alcanza el dinero", "esta muy caro", "es muy caro", "esta carisimo", "es carisimo",
+         "esta fuera de mi presupuesto", "no esta en mi presupuesto", "esta muy alto el precio",
+         "es mucho dinero", "demasiado dinero", "demasiado caro", "no tengo para pagar eso"],
+  },
+  "5525d955-0804-4908-8cbf-6519e2121cd2": {
+    es: ["estoy ocupado", "estoy ocupada", "ahorita no puedo", "ahorita no puedo hablar", "estoy manejando"],
+  },
+  "ae276ebc-5b7e-4ea3-a798-81b181cc9874": {
+    es: ["llameme mas tarde", "llameme despues", "llameme en la tarde", "llameme en la noche",
+         "llameme otro dia", "llameme manana", "me puede llamar mas tarde", "me puede llamar despues",
+         "marqueme mas tarde", "marqueme despues", "marqueme manana", "hableme mas tarde", "hableme despues"],
+  },
+  "fb76b96a-264a-4a05-a325-e42cbde1dda7": {
+    es: ["ahorita estoy trabajando", "ando en el trabajo", "ando trabajando"],
+  },
+  "4c23e481-a178-4c79-a74f-505eea41258f": {
+    es: ["ya no quiero", "no quiero nada", "no me interesa nada", "no estoy interesada", "no quiero ningun seguro"],
+  },
+  "d5baa920-103f-4e63-8613-bb11f83366cb": {
+    es: ["mandeme algo por correo", "mandeme la informacion", "envieme la informacion por correo", "mandeme algo",
+         "mandamelo por correo", "mandeme un folleto", "envieme algo por escrito", "envieme informacion"],
+  },
+};
+
+/** Both passes, merged per objection. Additive and deduplicated, so re-running either is safe. */
+function mergeAdditions(...sets: Record<string, Add>[]): Record<string, Add> {
+  const out: Record<string, Add> = {};
+  for (const set of sets) {
+    for (const [id, add] of Object.entries(set)) {
+      const prev = out[id] ?? {};
+      out[id] = {
+        en: [...(prev.en ?? []), ...(add.en ?? [])],
+        es: [...(prev.es ?? []), ...(add.es ?? [])],
+      };
+    }
+  }
+  return out;
+}
+const ALL_ADDITIONS = mergeAdditions(ADDITIONS, DECEMBER_2026_IUL_ES);
+
 const norm = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -175,7 +240,7 @@ async function main() {
     throw new Error("SANITY_API_WRITE_TOKEN is required to write triggers.");
   }
 
-  const ids = Object.keys(ADDITIONS);
+  const ids = Object.keys(ALL_ADDITIONS);
   const docs = await client.fetch<Doc[]>(
     `*[_id in $ids]{_id, titleEn, titleEs, triggersEn, triggersEs}`,
     { ids }
@@ -189,7 +254,7 @@ async function main() {
   let addedEn = 0;
   let addedEs = 0;
 
-  for (const [id, add] of Object.entries(ADDITIONS)) {
+  for (const [id, add] of Object.entries(ALL_ADDITIONS)) {
     const doc = byId.get(id)!;
     const title = (doc.titleEn || doc.titleEs || id).slice(0, 44);
     const patch: Record<string, string[]> = {};

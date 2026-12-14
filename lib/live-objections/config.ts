@@ -21,9 +21,13 @@ export type LiveObjectionsConfig = {
   tokenUrl: string;
   wsUrl: string;
   /**
-   * Hard cap on one listening session. Billing follows audio, and we stream silence to hold the
-   * socket open, so an open socket bills wall-clock. A session forgotten overnight is the only
-   * way this feature runs up a bill, and this is the ceiling that stops it.
+   * Ceiling on one listening session, so a session left on overnight eventually ends. It is NOT a
+   * cost guard any more: an IUL sale runs up to two hours, and Isaac's rule is that the listener must
+   * last the whole call whatever it costs (Scribe realtime is $0.22 an hour, silence included).
+   *
+   * Hours, and a different variable from the old LIVE_OBJECTIONS_MAX_SESSION_MINUTES on purpose:
+   * that one was set to 60 in Vercel and cut every long call at the hour. Renaming retires that value
+   * without anyone having to remember to change it.
    */
   maxSessionMinutes: number;
 };
@@ -31,20 +35,26 @@ export type LiveObjectionsConfig = {
 const DEFAULT_MODEL = "scribe_v2_realtime";
 const DEFAULT_TOKEN_URL = "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe";
 const DEFAULT_WS_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
-const DEFAULT_MAX_SESSION_MINUTES = 60;
+const DEFAULT_MAX_SESSION_HOURS = 6;
+/** Never below this, whatever the env says: a two-hour IUL sale plus a long warm-up. */
+const MIN_MAX_SESSION_HOURS = 3;
+
+/** Scribe v2 Realtime list price, per hour of audio sent (silence counts). For estimates only. */
+export const LIVE_SCRIBE_USD_PER_HOUR = 0.22;
 
 export function getLiveObjectionsConfig(): LiveObjectionsConfig {
-  const parsedMax = Number(process.env.LIVE_OBJECTIONS_MAX_SESSION_MINUTES);
+  const parsedHours = Number(process.env.LIVE_OBJECTIONS_MAX_SESSION_HOURS);
+  const hours =
+    Number.isFinite(parsedHours) && parsedHours > 0
+      ? Math.max(MIN_MAX_SESSION_HOURS, parsedHours)
+      : DEFAULT_MAX_SESSION_HOURS;
   return {
     apiKey: process.env.ELEVENLABS_API_KEY?.trim() || null,
     enabled: process.env.LIVE_OBJECTIONS_ENABLED === "true",
     model: process.env.ELEVENLABS_REALTIME_STT_MODEL?.trim() || DEFAULT_MODEL,
     tokenUrl: process.env.ELEVENLABS_REALTIME_TOKEN_URL?.trim() || DEFAULT_TOKEN_URL,
     wsUrl: process.env.ELEVENLABS_REALTIME_STT_URL?.trim() || DEFAULT_WS_URL,
-    maxSessionMinutes:
-      Number.isFinite(parsedMax) && parsedMax > 0
-        ? Math.floor(parsedMax)
-        : DEFAULT_MAX_SESSION_MINUTES,
+    maxSessionMinutes: Math.round(hours * 60),
   };
 }
 
@@ -53,4 +63,32 @@ export function isLiveObjectionsConfigured(
   config: LiveObjectionsConfig = getLiveObjectionsConfig()
 ): boolean {
   return Boolean(config.apiKey) && config.enabled;
+}
+
+/**
+ * Mints one single-use realtime token. Shared by the browser's token route and the AI credits
+ * probe, so both prove exactly the same thing. Throws a short, key-free message on failure.
+ */
+export async function mintRealtimeToken(config: LiveObjectionsConfig): Promise<string> {
+  if (!config.apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
+  const res = await fetch(config.tokenUrl, {
+    method: "POST",
+    headers: { "xi-api-key": config.apiKey },
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    // A 401 means the key is wrong; a 403 usually means the Scribe terms are not accepted.
+    console.error(`[live-objections] token rejected (${res.status}):`, text.slice(0, 300));
+    throw new Error(`ElevenLabs refused the token request (${res.status}).`);
+  }
+  let token: unknown = null;
+  try {
+    token = (JSON.parse(text) as { token?: unknown }).token;
+  } catch {
+    /* fall through */
+  }
+  if (typeof token !== "string" || !token) throw new Error("ElevenLabs returned no token.");
+  return token;
 }

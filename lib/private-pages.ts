@@ -7,7 +7,7 @@
  * events, so nothing is lost. They also refuse to be framed by another site (clickjacking).
  *
  * Covers every line of business's intake (dashboard, client form, summary, the Impact deck), the
- * secure and document links, the ACA signing page and /admin. One pattern, used by middleware
+ * secure and document links, the ACA signing page, /admin and /presentations. One pattern, used by middleware
  * (server) and by the tracking components (client-side navigation). Pathnames may carry the
  * locale prefix or not, and may be next-intl templates (`/aca/intake/[token]`).
  */
@@ -19,6 +19,9 @@ const PRIVATE_PAGE_RE = new RegExp(
     "|(?:iul/)?(?:secure|seguro|documents|documentos)/[^/]+" +
     "|aca/(?:confirmation|confirmacion)/[^/]+" +
     "|admin(?:/.*)?" +
+    // The sales-script reader: live objection listening shows what the client is saying on the
+    // call, and the CRM chat bubble sat on top of the listening dock's Stop button.
+    "|presentations(?:/.*)?" +
     ")/?$",
   "i"
 );
