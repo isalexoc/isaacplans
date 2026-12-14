@@ -36,7 +36,9 @@ const VISUAL_SCHEMA = obj({ ok: { type: "boolean" }, problems: { type: "array", 
 const describe = (c: CastMember) => `${c.name} (${c.kind === "child" ? `a ${c.age}-year-old ${c.gender === "male" ? "boy" : "girl"}` : `${c.age}-year-old ${c.gender === "male" ? "man" : "woman"}`}; ${c.look})`;
 const CLEAN = "Raw, unedited footage: the picture is completely clean, with nothing written or overlaid on it at any moment.";
 
-export async function produceEpisode(plan: Plan, folder: string, spend: Spend): Promise<{ video: string; phone: string; srt: string; qa: unknown; seconds: number }> {
+/** opts.who: whose video it is, for the reviewers (default: Isaac's series). */
+export async function produceEpisode(plan: Plan, folder: string, spend: Spend, opts: { who?: string } = {}): Promise<{ video: string; phone: string; srt: string; qa: unknown; seconds: number }> {
+  const who = opts.who ?? "a licensed insurance agent";
   const work = ensureDir(`${folder}/_trabajo`);
   const gen = ensureDir(`${work}/gen`), qaDir = ensureDir(`${work}/qa`), out = ensureDir(`${work}/out`);
   const cast = new Map(plan.cast.map((c) => [c.key, c]));
@@ -109,7 +111,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
       const r = JSON.parse(readFileSync(cache, "utf8")) as SceneResult;
       if (existsSync(r.clip)) { log(`  ${sc.key}: reusing the take that already passed`); sceneResults.set(sc.key, r); return; }
     }
-    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, billed, spend);
+    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, billed, spend, who);
     writeJson(cache, r);
     sceneResults.set(sc.key, r);
   });
@@ -231,7 +233,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
   const times = Array.from({ length: 12 }, (_, i) => (seconds * (i + 0.5)) / 12);
   const sheet = await contactSheet(final, times, `${qaDir}/final_sheet.jpg`, 6, 220);
   const review = await askOnce<{ approved: boolean; problems: string[]; notes: string }>(
-    `You are the last check before an AI-made story video for a licensed insurance agent goes public on six platforms with no human watching it first. Be strict about anything embarrassing or risky: visible text or watermarks, deformed people, a different actor replacing a character, a child shown inappropriately, anything violent or sexual, dialogue that doesn't match the story, compliance problems in the spoken words. Do not block for small artistic imperfections. Answer in JSON.`,
+    `You are the last check before an AI-made story video for ${who} goes public on six platforms with no human watching it first. Be strict about anything embarrassing or risky: visible text or watermarks, deformed people, a different actor replacing a character, a child shown inappropriately, anything violent or sexual, dialogue that doesn't match the story, compliance problems in the spoken words. Do not block for small artistic imperfections. Answer in JSON.`,
     obj({ approved: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, notes: { type: "string" } }),
     [
       { type: "text", text: `Episode: «${plan.title}» — ${plan.logline}\nScript (expected speech): ${expected}\nWhat the final audio actually says (automatic transcript): ${heard.text}\nWord match score: ${wordScore.toFixed(2)} (1 = identical)\nLength: ${seconds.toFixed(1)}s. Twelve frames in order, left to right, top to bottom:` },
@@ -253,7 +255,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend): 
 
 async function makeScene(
   sc: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
-  billed: Billed, spend: Spend,
+  billed: Billed, spend: Spend, who: string,
 ): Promise<SceneResult> {
   const people = sc.cast.map((k) => cast.get(k)!).filter(Boolean);
   const adults = people.filter((c) => c.kind === "adult" && portraits.has(c.key));
@@ -358,7 +360,7 @@ async function makeScene(
     const sheet = await contactSheet(clip, times, `${qaDir}/${name}_sheet.jpg`, 4, 260);
     const refBlocks = adults.flatMap((c) => [{ type: "text" as const, text: `Reference for ${c.name}:` }, imageBlock(portraits.get(c.key)!)]);
     const v = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for a licensed insurance agent. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who doesn't look like the same actor as their reference (compare apparent age, hair color and how gray it is, face shape and skin tone: a viewer must believe it is the same person across the whole episode) or who turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
+      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for ${who}. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who doesn't look like the same actor as their reference (compare apparent age, hair color and how gray it is, face shape and skin tone: a viewer must believe it is the same person across the whole episode) or who turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works. If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
       VISUAL_SCHEMA,
       [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.extension.used ? ` Then the same shot continues: ${sc.extension.action}` : ""}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
       "low");
