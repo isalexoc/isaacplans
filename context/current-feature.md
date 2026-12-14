@@ -47,6 +47,12 @@ listening; an IUL sale can run 2 hours and it must work every time whatever it c
 - **Also**: `/presentations` added to lib/private-pages.ts (the page now shows what the client says; the CRM chat bubble
   covered the dock's Stop button; no third-party scripts during calls). ElevenLabs realtime ≈ 660 credits/h on payg
   (measured twice from the usage API), `SCRIBE_REALTIME_CREDITS_PER_HOUR`.
+- **Follow-up (vendor's hidden hour limit)**: the 130-minute soak showed ElevenLabs drops a realtime socket at EXACTLY
+  60:00 (code 1006, no error message, undocumented). The engine now swaps make-before-break: at 55 min a standby socket
+  opens and takes over on its `session_started` (old one flushes with commit:true), so the hour mark costs no audio and
+  never shows "Reconnecting". Harness with the swap shortened to 20 s: 4 swaps in 100 s, state stayed Listening, 6/6
+  objections carded, 0 reconnects / 0 drops / 0 s deaf. Standby failures retry every 30 s; if the live socket dies
+  first, an open standby is promoted instead of reconnecting.
 - **Done 2026-12-14 with Isaac's OK**: `pnpm db:migrate 0051` applied (dashboard reads the table), Sanity trigger pass
   written, merged to main and pushed. **Still needs**: a real call with Kixie to confirm Entire Screen + system audio
   carries the client; IUL answers for the four uncovered objection kinds; decision on a Claude meaning-based matcher.

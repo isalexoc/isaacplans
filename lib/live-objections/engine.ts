@@ -68,6 +68,14 @@ const KEEPALIVE_MS = 2_000;
 const LIVENESS_MS = 12_000;
 const CONNECT_TIMEOUT_MS = 15_000;
 const TOKEN_TIMEOUT_MS = 10_000;
+/**
+ * ElevenLabs drops a realtime socket at EXACTLY 60:00 — measured 2026-12-14 with a 130-minute soak
+ * test: code 1006, no error message first, undocumented. So a socket is replaced before then,
+ * make-before-break: a standby opens, and takes over the moment its session has started, so the
+ * hour mark costs no audio and never shows "Reconnecting".
+ */
+const ROTATE_AFTER_MS = 55 * 60_000;
+const ROTATE_RETRY_MS = 30_000;
 /** A socket healthy for this long resets the backoff. */
 const STABLE_MS = 30_000;
 /** Never gives up while armed: the last delay repeats. */
@@ -216,6 +224,14 @@ export class LiveListenerEngine {
   private socketOpenedAt = 0;
   private socketLanguage: "en" | "es" = "en";
   private lastServerMsgAt = 0;
+  /** The replacement socket being readied before the vendor's 60-minute cutoff. */
+  private standby: WebSocket | null = null;
+  private standbyPending = false;
+  private standbyCreatedAt = 0;
+  private standbyLanguage: "en" | "es" = "en";
+  private nextRotateAt = 0;
+  /** A field, not the constant, so the test harness can shorten it. */
+  private rotateAfterMs = ROTATE_AFTER_MS;
   private fatal: string | null = null;
   private outOfCredit = false;
 
@@ -427,6 +443,7 @@ export class LiveListenerEngine {
     const socket = this.socket;
     this.socket = null;
     if (socket) this.closeSocket(socket, true);
+    this.dropStandby();
 
     const node = this.node;
     this.node = null;
@@ -540,15 +557,18 @@ export class LiveListenerEngine {
     const socket = this.socket;
     this.socket = null;
     if (socket) this.closeSocket(socket, false);
+    this.dropStandby();
     this.markClosed(Date.now(), why, countDrop);
     this.scheduleReconnect(immediate ? 0 : this.nextDelay(), why);
   }
 
-  private async openSocket(): Promise<void> {
-    if (!this.armed || this.connecting || this.socket) return;
-    this.connecting = true;
-    this.reconnectAt = null;
-
+  /**
+   * Mints a token and opens a socket, without making it the live one. Shared by the normal
+   * (re)connect and by the standby that replaces a socket before the vendor's 60-minute cutoff.
+   */
+  private async connectNew(): Promise<
+    { socket: WebSocket; language: "en" | "es" } | { message: string; fatal: boolean }
+  > {
     let body: TokenResponse | null = null;
     let httpStatus = 0;
     try {
@@ -564,19 +584,12 @@ export class LiveListenerEngine {
     } catch {
       body = null;
     }
-    this.connecting = false;
-    if (!this.armed || this.socket) return;
 
     if (!body?.success || !body.token || !body.wsUrl || !body.model) {
       const message = body?.error ?? (httpStatus ? `token request failed (HTTP ${httpStatus})` : "no network");
       // Switched off or not configured on the server: retrying cannot fix that.
-      if (httpStatus === 500 || (httpStatus === 403 && /switched off/i.test(message))) {
-        this.end("config", message);
-        return;
-      }
-      if (this.session) this.session.lastError = message;
-      this.scheduleReconnect(this.nextDelay(), message);
-      return;
+      const fatal = httpStatus === 500 || (httpStatus === 403 && /switched off/i.test(message));
+      return { message, fatal };
     }
     if (body.maxSessionMinutes && body.maxSessionMinutes > 0) {
       this.maxSessionMs = body.maxSessionMinutes * 60_000;
@@ -596,18 +609,47 @@ export class LiveListenerEngine {
       keepalive_interval_ms: String(KEEPALIVE_MS),
     });
 
-    let socket: WebSocket;
     try {
-      socket = new WebSocket(`${body.wsUrl}?${params.toString()}`);
+      return { socket: new WebSocket(`${body.wsUrl}?${params.toString()}`), language };
     } catch (err) {
-      this.scheduleReconnect(this.nextDelay(), err instanceof Error ? err.message : "socket error");
+      return { message: err instanceof Error ? err.message : "socket error", fatal: false };
+    }
+  }
+
+  private async openSocket(): Promise<void> {
+    // A standby on its way in IS the next connection; do not open a second one beside it.
+    if (!this.armed || this.connecting || this.socket || this.standby || this.standbyPending) return;
+    this.connecting = true;
+    this.reconnectAt = null;
+
+    const result = await this.connectNew();
+    this.connecting = false;
+
+    if ("socket" in result) {
+      if (!this.armed || this.socket) {
+        this.closeSocket(result.socket, false);
+        return;
+      }
+      this.usePrimary(result.socket, result.language, false);
       return;
     }
+    if (!this.armed || this.socket) return;
+    if (result.fatal) {
+      this.end("config", result.message);
+      return;
+    }
+    if (this.session) this.session.lastError = result.message;
+    this.scheduleReconnect(this.nextDelay(), result.message);
+  }
+
+  /** Makes `socket` the one audio is streamed to. `alreadyOpen` for a promoted standby. */
+  private usePrimary(socket: WebSocket, language: "en" | "es", alreadyOpen: boolean): void {
     this.socket = socket;
     this.socketLanguage = language;
     this.socketCreatedAt = Date.now();
-    this.socketOpenedAt = 0;
+    this.socketOpenedAt = alreadyOpen ? Date.now() : 0;
     this.fatal = null;
+    if (alreadyOpen) this.lastServerMsgAt = Date.now();
 
     socket.onopen = () => {
       if (this.socket !== socket) return;
@@ -632,6 +674,12 @@ export class LiveListenerEngine {
       if (!this.armed || this.socket !== socket) return;
       this.socket = null;
       const why = this.fatal ?? `connection closed (${event.code}${event.reason ? `: ${event.reason}` : ""})`;
+      // The vendor cut it before the planned swap finished: if the standby is ready, it takes over
+      // with no gap and no reconnect.
+      if (!this.fatal && this.standby && this.standby.readyState === WebSocket.OPEN) {
+        this.promoteStandby();
+        return;
+      }
       this.markClosed(Date.now(), why, true);
       if (this.fatal) {
         this.end("config", this.fatal);
@@ -642,6 +690,86 @@ export class LiveListenerEngine {
 
     // onclose always follows onerror; the decision is made there.
     socket.onerror = () => undefined;
+  }
+
+  /** Opens the replacement socket ahead of the vendor's 60-minute cutoff. */
+  private async openStandby(): Promise<void> {
+    if (!this.armed || this.standby || this.standbyPending || this.connecting) return;
+    this.standbyPending = true;
+    const result = await this.connectNew();
+    this.standbyPending = false;
+
+    if (!("socket" in result)) {
+      // The live socket is still fine; try again shortly, well before the cutoff.
+      this.nextRotateAt = Date.now() + ROTATE_RETRY_MS;
+      if (this.session) this.session.lastError = `standby: ${result.message}`;
+      if (!this.socket && this.armed) this.scheduleReconnect(0, result.message);
+      return;
+    }
+    const socket = result.socket;
+    if (!this.armed) {
+      this.closeSocket(socket, false);
+      return;
+    }
+    if (!this.socket) {
+      // The live one died while this was connecting: it simply becomes the live one.
+      this.usePrimary(socket, result.language, false);
+      return;
+    }
+
+    this.standby = socket;
+    this.standbyLanguage = result.language;
+    this.standbyCreatedAt = Date.now();
+    socket.onmessage = (event) => {
+      if (this.standby !== socket || typeof event.data !== "string") return;
+      let data: { message_type?: string; error?: string };
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      // Swap only once the vendor confirms the session — an open handshake can still be followed
+      // by quota_exceeded, and the live socket must not be closed for a replacement that fails.
+      if (data.message_type === "session_started") this.promoteStandby();
+      else if (data.error && this.session) {
+        this.session.lastError = `standby ${data.message_type}: ${data.error}`.slice(0, 300);
+      }
+    };
+    socket.onclose = () => {
+      if (this.standby !== socket) return;
+      this.standby = null;
+      this.nextRotateAt = Date.now() + ROTATE_RETRY_MS;
+      if (!this.socket && this.armed) this.scheduleReconnect(0, "replacement connection failed");
+    };
+    socket.onerror = () => undefined;
+  }
+
+  /** The standby takes over: the old socket flushes what it buffered and closes. No audio is lost. */
+  private promoteStandby(): void {
+    const next = this.standby;
+    if (!next || !this.armed) return;
+    this.standby = null;
+    const old = this.socket;
+    this.socket = null;
+    // commit:true settles whatever the old socket was still holding, so a sentence that straddles
+    // the swap is not dropped.
+    if (old) this.closeSocket(old, true);
+    this.usePrimary(next, this.standbyLanguage, true);
+    this.outOfCredit = false;
+    this.problem = null;
+    if (this.status !== "listening") this.setStatus("listening", this.session?.startedAt ?? null);
+    if (this.session) {
+      const now = Date.now();
+      // A planned swap is not a reconnect. Only if the live socket had already been lost does
+      // the deaf stretch end here.
+      if (this.session.openSince === null) this.markOpen(now);
+    }
+  }
+
+  private dropStandby(): void {
+    const socket = this.standby;
+    this.standby = null;
+    if (socket) this.closeSocket(socket, false);
   }
 
   private onServerMessage(raw: string, now: number): void {
@@ -772,8 +900,17 @@ export class LiveListenerEngine {
         } else if (this.socketLanguage !== this.cb.getMatchContext().language) {
           // He switched the script language mid-call: reconnect transcribing the new language.
           this.dropSocket("language changed", false, true);
-        } else if (this.socketOpenedAt && now - this.socketOpenedAt > STABLE_MS) {
-          this.attempt = 0;
+        } else {
+          if (this.socketOpenedAt && now - this.socketOpenedAt > STABLE_MS) this.attempt = 0;
+          if (
+            this.socketOpenedAt &&
+            now - this.socketOpenedAt > this.rotateAfterMs &&
+            now >= this.nextRotateAt &&
+            !this.standby &&
+            !this.standbyPending
+          ) {
+            void this.openStandby();
+          }
         }
       } else if (
         socket.readyState === WebSocket.CONNECTING &&
@@ -785,6 +922,11 @@ export class LiveListenerEngine {
       }
     } else if (!this.connecting && this.reconnectAt !== null && now >= this.reconnectAt) {
       void this.openSocket();
+    }
+
+    if (this.standby && now - this.standbyCreatedAt > CONNECT_TIMEOUT_MS) {
+      this.dropStandby();
+      this.nextRotateAt = now + ROTATE_RETRY_MS;
     }
 
     // The worklet stopped producing frames: wake the audio engine, and hold the socket open with
