@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ChevronDown, Ear } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ListenDiagnostics, ListenStatus } from "@/hooks/use-live-objection-listener";
+import type { ListenDiagnostics } from "@/hooks/use-live-objection-listener";
+import type { LiveStore } from "@/lib/live-objections/store";
 import type { ScriptLang } from "@/components/presentation-scripts/script-portable-text";
 
 /**
@@ -54,17 +55,16 @@ const COPY = {
 
 interface LiveListenPanelProps {
   language: ScriptLang;
-  status: ListenStatus;
-  diagnostics: ListenDiagnostics;
+  listening: boolean;
+  /** A store, not a prop value: only the open panel re-renders as transcripts arrive. */
+  diagnostics: LiveStore<ListenDiagnostics>;
 }
 
-export default function LiveListenPanel({ language, status, diagnostics }: LiveListenPanelProps) {
+export default function LiveListenPanel({ language, listening, diagnostics }: LiveListenPanelProps) {
   const [open, setOpen] = useState(false);
   const t = COPY[language];
 
-  if (status !== "listening" && status !== "starting") return null;
-
-  const { heard, committed, nearest, candidates, lastEvent } = diagnostics;
+  if (!listening) return null;
 
   return (
     <div className="mt-2 w-full sm:max-w-md">
@@ -81,57 +81,74 @@ export default function LiveListenPanel({ language, status, diagnostics }: LiveL
         />
       </button>
 
-      {open && (
-        <div className="mt-2 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/60">
-          <Row label={t.heard}>
-            {heard ? (
-              <span className="text-foreground">&ldquo;{heard}&rdquo;</span>
-            ) : (
-              <span className="text-amber-700 dark:text-amber-400">{t.nothing}</span>
-            )}
-          </Row>
+      {open && <PanelBody language={language} diagnostics={diagnostics} />}
+    </div>
+  );
+}
 
-          <Row label={t.nearest}>
-            {nearest ? (
-              <span className="text-foreground">
-                {nearest.title}{" "}
-                <span className="font-mono tabular-nums text-muted-foreground">
-                  {Math.round(nearest.coverage * 100)}%
-                </span>
-                {/* The words that did NOT line up are the whole point: they are what to add to
-                    this objection's triggers in Studio so the same sentence fires next time. */}
-                {nearest.missing.length > 0 && (
-                  <span className="block text-amber-700 dark:text-amber-400">
-                    {t.missing} {nearest.missing.join(", ")}
-                  </span>
-                )}
+function PanelBody({
+  language,
+  diagnostics,
+}: {
+  language: ScriptLang;
+  diagnostics: LiveStore<ListenDiagnostics>;
+}) {
+  const t = COPY[language];
+  const { heard, committed, nearest, candidates, lastEvent } = useSyncExternalStore(
+    diagnostics.subscribe,
+    diagnostics.get,
+    diagnostics.get
+  );
+
+  return (
+    <div className="mt-2 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/60">
+      <Row label={t.heard}>
+        {heard ? (
+          <span className="text-foreground">&ldquo;{heard}&rdquo;</span>
+        ) : (
+          <span className="text-amber-700 dark:text-amber-400">{t.nothing}</span>
+        )}
+      </Row>
+
+      <Row label={t.nearest}>
+        {nearest ? (
+          <span className="text-foreground">
+            {nearest.title}{" "}
+            <span className="font-mono tabular-nums text-muted-foreground">
+              {Math.round(nearest.coverage * 100)}%
+            </span>
+            {/* The words that did NOT line up are the whole point: they are what to add to
+                this objection's triggers in Studio so the same sentence fires next time. */}
+            {nearest.missing.length > 0 && (
+              <span className="block text-amber-700 dark:text-amber-400">
+                {t.missing} {nearest.missing.join(", ")}
               </span>
-            ) : (
-              <span className="text-muted-foreground">{t.noNearest}</span>
             )}
-          </Row>
+          </span>
+        ) : (
+          <span className="text-muted-foreground">{t.noNearest}</span>
+        )}
+      </Row>
 
-          <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-2 text-muted-foreground dark:border-slate-700">
-            <span className="font-mono tabular-nums">
-              {committed} {t.committed}
-            </span>
-            <span
-              className={cn(
-                "font-mono tabular-nums",
-                candidates === 0 && "text-amber-700 dark:text-amber-400"
-              )}
-            >
-              {candidates} {t.candidates}
-            </span>
-            {lastEvent && <span className="font-mono">{lastEvent}</span>}
-          </div>
-
-          {candidates === 0 ? (
-            <p className="text-amber-700 dark:text-amber-400">{t.noCandidates}</p>
-          ) : (
-            <p className="text-muted-foreground">{t.fires}</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-2 text-muted-foreground dark:border-slate-700">
+        <span className="font-mono tabular-nums">
+          {committed} {t.committed}
+        </span>
+        <span
+          className={cn(
+            "font-mono tabular-nums",
+            candidates === 0 && "text-amber-700 dark:text-amber-400"
           )}
-        </div>
+        >
+          {candidates} {t.candidates}
+        </span>
+        {lastEvent && <span className="font-mono">{lastEvent}</span>}
+      </div>
+
+      {candidates === 0 ? (
+        <p className="text-amber-700 dark:text-amber-400">{t.noCandidates}</p>
+      ) : (
+        <p className="text-muted-foreground">{t.fires}</p>
       )}
     </div>
   );

@@ -38,8 +38,8 @@ export const WINDOW_TOKENS = 24;
  *
  * 20 of 24 is still a guard, not a removal — the window is only ~10-12 seconds of speech, so
  * everything in it is recent by construction, and the first four tokens remain excluded. The reason
- * it can be this permissive is that `ObjectionFireGate` already refuses to show the same objection
- * twice in a session, so the case this defends against is narrow: a DIFFERENT objection, suppressed
+ * it can be this permissive is that `ObjectionFireGate` refuses to show the same objection again
+ * within REFIRE_MS, so the case this defends against is narrow: a DIFFERENT objection, suppressed
  * by a cooldown, firing a few seconds later than it should. That is a card arriving late, which is
  * better than the objection never arriving at all.
  */
@@ -51,6 +51,18 @@ export const FIRE_THRESHOLD = 0.7;
 export const COOLDOWN_MS = 12_000;
 /** Passes a partial-only match must survive before firing (~150-400ms each). */
 export const MIN_CONFIRMATIONS = 2;
+/**
+ * How long before the SAME objection may fire again. It used to be "never again this session",
+ * which was right for a 10-minute Final Expense call and wrong for a two-hour IUL sale, where
+ * "lo tengo que pensar" comes back at minute 40 and again at minute 110 and the second one got no
+ * card. Three minutes is long enough that one rambling objection never fires twice.
+ */
+export const REFIRE_MS = 3 * 60_000;
+/**
+ * Silence that ends a context. After this long with no new transcript the window starts empty, so
+ * an objection said before a long pause cannot fire again on the next "sí" once REFIRE_MS lapses.
+ */
+export const STALE_CONTEXT_MS = 20_000;
 
 /**
  * ASR punctuation, stripped.
@@ -353,6 +365,17 @@ export function nearestCandidate(index: LiveTriggerIndex, tokens: string[]): Nea
 export class LiveTranscriptWindow {
   private committed: string[] = [];
   private partial: string[] = [];
+  private lastHeardAt = 0;
+
+  /**
+   * Call with the arrival time of each transcript, BEFORE commit/setPartial. A gap longer than
+   * STALE_CONTEXT_MS starts a fresh context (see that constant). Optional, so offline audits that
+   * replay phrases without a clock behave exactly as before.
+   */
+  touch(now: number): void {
+    if (this.lastHeardAt > 0 && now - this.lastHeardAt > STALE_CONTEXT_MS) this.reset();
+    this.lastHeardAt = now;
+  }
 
   commit(text: string): void {
     this.committed.push(...tokenizeSpoken(text));
@@ -385,7 +408,7 @@ export class LiveTranscriptWindow {
  * The fire gate: dedup, cooldown, and partial confirmation.
  *
  * Rules, in order:
- *   - already fired this session -> never again (the grid and Ctrl+K are still there)
+ *   - same objection fired within REFIRE_MS -> suppressed (the grid and Ctrl+K are still there)
  *   - inside the cooldown        -> suppressed, and confirmations do NOT accumulate
  *   - span lands in committed text -> fire now
  *   - partial only               -> fire on the MIN_CONFIRMATIONS-th consecutive pass
@@ -395,19 +418,28 @@ export class LiveTranscriptWindow {
  * one more pass costs about a third of a second and kills that entire failure mode.
  */
 export class ObjectionFireGate {
-  private fired = new Set<string>();
+  /** objectionId -> when it last fired. */
+  private fired = new Map<string, number>();
   private lastFiredAt = 0;
   private pending: { objectionId: string; count: number } | null = null;
+  private fires = 0;
 
   constructor(
     private readonly cooldownMs = COOLDOWN_MS,
-    private readonly minConfirmations = MIN_CONFIRMATIONS
+    private readonly minConfirmations = MIN_CONFIRMATIONS,
+    private readonly refireMs = REFIRE_MS
   ) {}
 
   reset(): void {
     this.fired.clear();
     this.lastFiredAt = 0;
     this.pending = null;
+    this.fires = 0;
+  }
+
+  /** Cards shown this session, for the session health report. */
+  get firedCount(): number {
+    return this.fires;
   }
 
   accept(
@@ -415,7 +447,8 @@ export class ObjectionFireGate {
     committedCount: number,
     now: number
   ): LiveMatchCandidate | null {
-    if (!candidate || this.fired.has(candidate.objectionId)) {
+    const firedAt = candidate ? this.fired.get(candidate.objectionId) : undefined;
+    if (!candidate || (firedAt !== undefined && now - firedAt < this.refireMs)) {
       this.pending = null;
       return null;
     }
@@ -434,9 +467,10 @@ export class ObjectionFireGate {
       if (this.pending.count < this.minConfirmations) return null;
     }
 
-    this.fired.add(candidate.objectionId);
+    this.fired.set(candidate.objectionId, now);
     this.lastFiredAt = now;
     this.pending = null;
+    this.fires += 1;
     return candidate;
   }
 }
@@ -492,7 +526,9 @@ export class ObjectionFireGate {
  *   partial "i cant afford it" pass 2 -> FIRES
  *   partial "i can order" (ASR rewrote it) after pass 1 -> pending cleared, nothing fires
  *   committed "i cant afford it" -> FIRES on pass 1, no wait
- *   same objection 5s later      -> null (already fired)
+ *   same objection 5s later      -> null (fired within REFIRE_MS)
+ *   same objection 4 min later   -> FIRES again (a long IUL call repeats objections)
+ *   WINDOW: 25 s of silence, then "si" -> touch() empties the window, the old objection is gone
  *   different objection 5s later -> null (cooldown); at 13s -> fires
  *   reset() on stop -> everything eligible again for the next call
  * ──────────────────────────────────────────────────────────────────────────── */

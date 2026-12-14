@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { getLiveObjectionsConfig } from "@/lib/live-objections/config";
+import { getLiveObjectionsConfig, mintRealtimeToken } from "@/lib/live-objections/config";
 
 /**
  * Mints one ElevenLabs single-use token so the browser can open a Scribe v2 Realtime socket
@@ -12,8 +12,10 @@ import { getLiveObjectionsConfig } from "@/lib/live-objections/config";
  * expose your API key to the client" and hands you this token endpoint instead.
  *
  * The token expires after 15 minutes and is consumed on first use, so the client asks for a fresh
- * one per socket: one to arm, plus one per reconnect. That is by design, not waste — a leaked
- * token buys fifteen minutes of transcription and nothing else.
+ * one per socket: one to arm, plus one per reconnect. On a two-hour call reconnects are normal
+ * (network blips, a language switch, the vendor's own session limit), which is why the client
+ * sends a fresh Clerk token as a Bearer header: the page may have sat in a background tab long
+ * enough for its session cookie to go stale.
  *
  * Middleware already enforces admin on /api/admin/*; the auth() check below is defence in depth,
  * the same belt-and-braces as app/api/admin/call-study/sign/route.ts.
@@ -41,53 +43,18 @@ export async function POST() {
     );
   }
 
-  let res: Response;
   try {
-    res = await fetch(config.tokenUrl, {
-      method: "POST",
-      headers: { "xi-api-key": config.apiKey },
-      cache: "no-store",
+    const token = await mintRealtimeToken(config);
+    return NextResponse.json({
+      success: true,
+      token,
+      wsUrl: config.wsUrl,
+      model: config.model,
+      maxSessionMinutes: config.maxSessionMinutes,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "network error";
-    console.error("[live-objections/token] could not reach ElevenLabs:", message);
-    return NextResponse.json(
-      { success: false, error: "Could not reach ElevenLabs." },
-      { status: 502 }
-    );
+    const message = error instanceof Error ? error.message : "Could not reach ElevenLabs.";
+    console.error("[live-objections/token]", message);
+    return NextResponse.json({ success: false, error: message }, { status: 502 });
   }
-
-  const text = await res.text();
-  if (!res.ok) {
-    // Logged, never returned: their validation errors are genuinely useful when debugging, but the
-    // browser gets a status code only. A 401 here means the key is wrong; a 403 usually means the
-    // Scribe terms have not been accepted on the account.
-    console.error(`[live-objections/token] rejected (${res.status}):`, text.slice(0, 300));
-    return NextResponse.json(
-      { success: false, error: `ElevenLabs refused the token request (${res.status}).` },
-      { status: 502 }
-    );
-  }
-
-  let token: string | null = null;
-  try {
-    const body = JSON.parse(text) as { token?: unknown };
-    token = typeof body.token === "string" ? body.token : null;
-  } catch {
-    /* fall through to the null check */
-  }
-  if (!token) {
-    return NextResponse.json(
-      { success: false, error: "ElevenLabs returned no token." },
-      { status: 502 }
-    );
-  }
-
-  return NextResponse.json({
-    success: true,
-    token,
-    wsUrl: config.wsUrl,
-    model: config.model,
-    maxSessionMinutes: config.maxSessionMinutes,
-  });
 }

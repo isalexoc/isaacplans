@@ -227,13 +227,14 @@ export default function PresentationsDashboard({
                 <LiveListenControl
                   language={language}
                   status={live.status}
-                  error={live.error}
-                  onArm={live.arm}
+                  listening={live.isListening}
+                  ended={live.ended}
+                  onArm={() => void live.arm()}
                   onStop={live.stop}
                 />
                 <LiveListenPanel
                   language={language}
-                  status={live.status}
+                  listening={live.isListening}
                   diagnostics={live.diagnostics}
                 />
               </div>
@@ -378,8 +379,11 @@ export default function PresentationsDashboard({
       />
 
       <LiveObjectionDock
+        status={live.status}
         listening={live.isListening}
         startedAt={live.startedAt}
+        health={live.health}
+        ended={live.ended}
         objection={liveObjection}
         suggestionKey={live.suggestion?.key ?? null}
         language={language}
@@ -395,6 +399,10 @@ export default function PresentationsDashboard({
         }}
         onDismiss={live.dismissSuggestion}
         onStop={live.stop}
+        // Straight to the share picker: the disclosure was already said on this call, and the
+        // click on this button is the user gesture Chrome needs.
+        onRestart={() => void live.arm()}
+        onDismissEnded={live.dismissEnded}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import type { CreditReport, CreditStatus } from "@/lib/ai-credits/providers";
+import type { LiveSessionHealth, LiveSessionVerdict } from "@/lib/live-objections/health";
 
 // Light: pale chip + tinted border. Dark: deep translucent chip, dim border, so a card never glows on the dark page.
 const STATUS: Record<CreditStatus, { label: string; chip: string; ring: string; bar: string }> = {
@@ -83,7 +84,7 @@ function Card({ r }: { r: CreditReport }) {
 }
 
 /** The credits dashboard body. `refresh` is the server action behind «Revisar ahora» (omitted in previews). */
-export function AiCreditsView({ reports: raw, refresh }: { reports: CreditReport[]; refresh?: () => Promise<void> }) {
+export function AiCreditsView({ reports: raw, live, refresh }: { reports: CreditReport[]; live?: LiveSessionHealth; refresh?: () => Promise<void> }) {
   const reports = [...raw].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
   const needs = reports.filter((r) => r.status === "empty" || r.status === "low");
   const checked = reports.reduce((m, r) => (r.checkedAt > m ? r.checkedAt : m), "");
@@ -120,10 +121,118 @@ export function AiCreditsView({ reports: raw, refresh }: { reports: CreditReport
         {reports.map((r) => <Card key={r.id} r={r} />)}
       </div>
 
+      {live && <LiveListeningSection live={live} />}
+
       <p className="mt-8 text-xs text-slate-500 dark:text-slate-400">
         Gemini, OpenAI y Anthropic no dan el saldo exacto por su API: aquí se comprueba que la cuenta todavía funcione con una
         llamada mínima (cuesta una fracción de centavo) y el botón «Recargar» lleva a la página donde se ve el número.
       </p>
     </main>
+  );
+}
+
+// ─── live objection listening: how it held up on real calls ──────────────────
+
+const VERDICT: Record<LiveSessionVerdict, { label: string; chip: string }> = {
+  ok: { label: "Bien", chip: STATUS.ok.chip },
+  ongoing: { label: "En curso", chip: STATUS.manual.chip },
+  warning: { label: "Revisar", chip: STATUS.low.chip },
+  failed: { label: "Falló", chip: STATUS.empty.chip },
+};
+const SURFACE: Record<string, string> = { browser: "Pestaña", monitor: "Pantalla completa", window: "Ventana" };
+const LOB: Record<string, string> = {
+  iul: "IUL", finalExpense: "Gastos finales", aca: "ACA", dentalVision: "Dental/visión",
+  hospitalIndemnity: "Indemnización hosp.", shortTermMedical: "Corto plazo",
+};
+
+function duration(minutes: number): string {
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+}
+
+/** Whether live listening has lasted whole calls: the answer to "will it work on the next one?". */
+function LiveListeningSection({ live }: { live: LiveSessionHealth }) {
+  const banner = !live.available
+    ? { tone: "amber", text: live.error ?? "No se pudo leer el historial." }
+    : live.sessions === 0
+      ? { tone: "slate", text: `Todavía no hay llamadas escuchadas en los últimos ${live.days} días con esta versión.` }
+      : live.failed > 0
+        ? { tone: "red", text: `${live.failed === 1 ? "1 sesión falló" : `${live.failed} sesiones fallaron`} en los últimos ${live.days} días. Mira la columna «Qué pasó».` }
+        : live.warnings > 0
+          ? { tone: "amber", text: `Ninguna falló, pero ${live.warnings === 1 ? "1 sesión necesita" : `${live.warnings} sesiones necesitan`} revisión.` }
+          : { tone: "green", text: `Las ${live.sessions} sesiones de los últimos ${live.days} días aguantaron la llamada completa.` };
+  const tone = {
+    amber: "bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200 dark:ring-1 dark:ring-amber-500/25",
+    red: "bg-red-50 text-red-900 dark:bg-red-500/10 dark:text-red-200 dark:ring-1 dark:ring-red-500/25",
+    green: "bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-500/25",
+    slate: "bg-slate-100 text-slate-700 dark:bg-slate-800/60 dark:text-slate-300",
+  }[banner.tone];
+
+  const tiles = [
+    { label: "Sesiones", value: live.sessions.toLocaleString("es-US") },
+    { label: "Horas escuchadas", value: live.hours.toLocaleString("es-US", { maximumFractionDigits: 1 }) },
+    { label: "Costo aproximado", value: `$${live.costUsd.toFixed(2)}` },
+    { label: "Sesión más larga", value: duration(live.longestMinutes) },
+    { label: "Reconexiones", value: live.reconnects.toLocaleString("es-US") },
+  ];
+
+  return (
+    <section className="mt-10">
+      <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">Escucha en vivo: cómo le ha ido en las llamadas</h2>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        Cada vez que activas «Escuchar objeciones» en /presentations queda aquí cuánto duró, si se tuvo que reconectar y por
+        qué terminó. No se guarda nada de lo que dijo el cliente.
+      </p>
+      <div className={`mt-4 rounded-xl px-5 py-4 text-sm font-medium ${tone}`}>{banner.text}</div>
+
+      {live.available && live.sessions > 0 && (
+        <>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {tiles.map((t) => (
+              <div key={t.label} className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700/60 dark:bg-slate-900/60">
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t.label}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">{t.value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/60">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-2 font-semibold">Cuándo</th>
+                  <th className="px-4 py-2 font-semibold">Duró</th>
+                  <th className="px-4 py-2 font-semibold">Guion</th>
+                  <th className="px-4 py-2 font-semibold">Compartió</th>
+                  <th className="px-4 py-2 font-semibold">Tarjetas</th>
+                  <th className="px-4 py-2 font-semibold">Qué pasó</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {live.rows.slice(0, 20).map((r) => (
+                  <tr key={r.id} className="bg-white dark:bg-slate-900/40">
+                    <td className="whitespace-nowrap px-4 py-2 text-slate-700 dark:text-slate-300">
+                      {new Date(r.startedAt).toLocaleString("es-US", { timeZone: "America/New_York", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2 tabular-nums text-slate-900 dark:text-slate-100">{duration(r.minutes)}</td>
+                    <td className="whitespace-nowrap px-4 py-2 text-slate-700 dark:text-slate-300">
+                      {(r.lob && LOB[r.lob]) || r.lob || "—"} {r.language ? `· ${r.language.toUpperCase()}` : ""}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2 text-slate-700 dark:text-slate-300">{(r.surface && SURFACE[r.surface]) || "—"}</td>
+                    <td className="px-4 py-2 tabular-nums text-slate-700 dark:text-slate-300">{r.objectionsFired}</td>
+                    <td className="px-4 py-2">
+                      <span className={`mr-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${VERDICT[r.verdict].chip}`}>{VERDICT[r.verdict].label}</span>
+                      <span className="text-slate-700 dark:text-slate-300">{r.note}</span>
+                      {r.lastError && r.verdict !== "ok" && (
+                        <span className="mt-0.5 block font-mono text-[11px] text-slate-500 dark:text-slate-400">{r.lastError}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
