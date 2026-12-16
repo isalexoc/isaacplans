@@ -126,7 +126,9 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
 async function preUpload(folder: string, video: string, cover: string): Promise<void> {
   const resultsPath = `${folder}/publicacion.results.json`;
   try {
-    const results = readJson<Record<string, unknown>>(resultsPath, {});
+    // Forget the hosted copy of an earlier edit first: if this upload fails, publishing must not use the old video.
+    const { _media: _old, ...results } = readJson<Record<string, unknown>>(resultsPath, {});
+    if (_old) writeJson(resultsPath, results);
     const v = await cloudinary.uploader.upload(video, { resource_type: "video", folder: "social-media/organic", overwrite: false });
     const c = await cloudinary.uploader.upload(cover, { resource_type: "image", folder: "social-media/organic", overwrite: false });
     writeJson(resultsPath, { ...results, _media: { video: v.secure_url, cover: c.secure_url } });
