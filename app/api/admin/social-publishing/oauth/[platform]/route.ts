@@ -17,6 +17,7 @@ export async function GET(
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { platform } = await params;
+  const stats = req.nextUrl.searchParams.get("stats") === "1";
   const state = nanoid(21);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
@@ -24,15 +25,15 @@ export async function GET(
   let url: string;
 
   if (platform === "facebook" || platform === "instagram") {
-    url = buildMetaAuthUrl(state);
+    url = buildMetaAuthUrl(state, stats);
   } else if (platform === "threads") {
-    url = buildThreadsAuthUrl(state);
+    url = buildThreadsAuthUrl(state, stats);
   } else if (platform === "google_business") {
     url = buildGoogleAuthUrl(state);
   } else if (platform === "tiktok") {
     const pkce = generatePkce();
     codeVerifier = pkce.codeVerifier;
-    url = buildTikTokAuthUrl(state, pkce.codeChallenge);
+    url = buildTikTokAuthUrl(state, pkce.codeChallenge, stats);
   } else if (platform === "youtube") {
     url = buildYouTubeAuthUrl(state);
   } else {

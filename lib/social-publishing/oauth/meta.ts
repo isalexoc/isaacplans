@@ -1,11 +1,16 @@
 const BASE = "https://www.facebook.com/dialog/oauth";
 const GRAPH = "https://graph.facebook.com/v21.0";
 
-export function buildMetaAuthUrl(state: string): string {
+/**
+ * `stats` also asks for the permissions behind views, reach and shares (the Historias IUL dashboard). Separate
+ * from the normal connection on purpose: a permission the app hasn't been granted makes the platform reject the
+ * whole screen, and publishing must never depend on that.
+ */
+export function buildMetaAuthUrl(state: string, stats = false): string {
   const params = new URLSearchParams({
     client_id:     process.env.META_APP_ID!,
     redirect_uri:  process.env.META_OAUTH_REDIRECT_URI!,
-    scope:         "pages_show_list,pages_manage_posts,pages_read_engagement,business_management,instagram_content_publish",
+    scope:         "pages_show_list,pages_manage_posts,pages_read_engagement,business_management,instagram_content_publish" + (stats ? ",instagram_basic,instagram_manage_insights,read_insights" : ""),
     state,
     response_type: "code",
   });

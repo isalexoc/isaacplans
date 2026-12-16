@@ -54,7 +54,8 @@
     "ai-setter:try": "tsx --conditions=react-server scripts/ai-setter-try.ts",
     "social:post": "tsx scripts/social-post.ts",
     "historias": "tsx scripts/historias/cli.ts",
-    "test:historias-speakers": "tsx scripts/test-historias-speakers.ts"
+    "test:historias-speakers": "tsx scripts/test-historias-speakers.ts",
+    "test:historias-ranking": "tsx scripts/test-historias-ranking.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
