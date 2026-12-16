@@ -70,11 +70,12 @@ export async function sendTelegramMessage(
 
 /**
  * One inline-keyboard button: `callbackData` (comes back as a `callback_query`, at most 64 bytes)
- * or a public `url`. When both are set, `callbackData` wins.
+ * or a public `url`, or `copyText` (one tap puts it on the clipboard; 1 to 256 characters). When several are set,
+ * `copyText` wins, then `callbackData`.
  */
-export type TelegramButton = { text: string; callbackData?: string; url?: string };
+export type TelegramButton = { text: string; callbackData?: string; url?: string; copyText?: string };
 
-type InlineKeyboardButton = { text: string; callback_data: string } | { text: string; url: string };
+type InlineKeyboardButton = { text: string; callback_data: string } | { text: string; url: string } | { text: string; copy_text: { text: string } };
 
 /** Cut to `max` UTF-16 units without splitting an emoji (a lone surrogate is invalid UTF-8). */
 function clip(text: string, max: number): string {
@@ -97,6 +98,10 @@ function isPublicUrl(value: string): boolean {
 function toInlineButton(button: TelegramButton): InlineKeyboardButton | null {
   const text = clip(button.text.trim(), MAX_BUTTON_LABEL_CHARS);
   if (!text) return null;
+  if (button.copyText !== undefined) {
+    // Dropped, never cut: half a caption on the clipboard is worse than no button.
+    return button.copyText && button.copyText.length <= 256 ? { text, copy_text: { text: button.copyText } } : null;
+  }
   if (button.callbackData !== undefined) {
     // Dropped, never truncated: a shortened callback_data would name a different action or id.
     const bytes = new TextEncoder().encode(button.callbackData).length;
@@ -106,7 +111,7 @@ function toInlineButton(button: TelegramButton): InlineKeyboardButton | null {
 }
 
 /** Buttons Telegram would reject are dropped (and so are rows left empty) instead of failing the send. */
-function toInlineKeyboard(rows: TelegramButton[][]): InlineKeyboardButton[][] {
+export function toInlineKeyboard(rows: TelegramButton[][]): InlineKeyboardButton[][] {
   return rows
     .map((row) => row.map(toInlineButton).filter((b): b is InlineKeyboardButton => b !== null))
     .filter((row) => row.length > 0);
@@ -163,20 +168,22 @@ export async function answerTelegramCallback(
 }
 
 /**
- * Replaces the text of a message the bot sent. No `reply_markup` is passed, which removes the
+ * Replaces the text of a message the bot sent. Without `rows`, no `reply_markup` is passed, which removes the
  * inline keyboard, so a card that was acted on can't be tapped again.
  */
 export async function editTelegramMessageText(
   chatId: string,
   messageId: string,
   text: string,
-  config: TelegramLeadsConfig
+  config: TelegramLeadsConfig,
+  rows: TelegramButton[][] = []
 ): Promise<boolean> {
+  const keyboard = toInlineKeyboard(rows);
   const body = clip(text.trim(), MAX_MESSAGE_CHARS);
   if (!/^\d{1,15}$/.test(messageId) || !body) return false;
   const result = await telegramApi<unknown>(
     "editMessageText",
-    { chat_id: chatId, message_id: Number(messageId), text: body, disable_web_page_preview: true },
+    { chat_id: chatId, message_id: Number(messageId), text: body, disable_web_page_preview: true, ...(keyboard.length > 0 ? { reply_markup: { inline_keyboard: keyboard } } : {}) },
     config,
     BUTTON_CALL_TIMEOUT_MS
   );

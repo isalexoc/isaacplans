@@ -1714,6 +1714,13 @@ export const historiasEpisodes = pgTable("historias_episodes", {
   coverUrl:    text("cover_url"),
   results:     jsonb("results"),                      // platform → { status, permalink, at, error }
   note:        text("note"),
+  whatsappText:   text("whatsapp_text"),             // caption for Isaac's WhatsApp Status
+  whatsappAt:     timestamp("whatsapp_at"),          // he tapped "Ya lo subí"
+  stoppedAt:      timestamp("stopped_at"),           // he tapped "No publicar": the engine skips it
+  telegramVideoId: integer("telegram_video_id"),     // the message with the video, so reminders answer to it
+  sharedCardAt:   timestamp("shared_card_at"),
+  reminders:      integer("reminders").notNull().default(0),
+  lastReminderAt: timestamp("last_reminder_at"),
   createdAt:   timestamp("created_at").defaultNow().notNull(),
   updatedAt:   timestamp("updated_at").defaultNow().notNull(),
 }, (t) => ({

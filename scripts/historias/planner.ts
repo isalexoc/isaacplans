@@ -8,6 +8,7 @@ import { AGENT_LINE, BIBLE_FILE, IDEAS_FILE, IUL_URL, MUSIC_MOODS, NARRATORS, PH
 import { ask, askOnce, startConversation } from "./claude";
 import { COMPLIANCE_RULES, FOOTER, VIDEO_MODEL_RULES, complianceProblems } from "./rules";
 import { tokens } from "./align";
+import { WHATSAPP_BRIEF, whatsappProblems } from "./share";
 import { castIndex, type EpisodeRecord } from "./state";
 import { log } from "./util";
 
@@ -30,6 +31,8 @@ export type Plan = {
   captions: {
     hook_quote: string; story: string; bridge: string; share_line: string; cta_keyword: string;
     youtube_title: string; youtube_tags: string[]; threads_text: string; gbp_title: string; gbp_subtitle: string; hashtags: string[];
+    /** For Isaac's own WhatsApp Status (episodes planned before 2026-12-16 don't have it). */
+    whatsapp_text?: string;
   };
 };
 
@@ -58,7 +61,7 @@ export const PLAN_SCHEMA = obj({
   music: { type: "string", enum: Object.keys(MUSIC_MOODS) },
   captions: obj({
     hook_quote: str, story: str, bridge: str, share_line: str, cta_keyword: str, youtube_title: str, youtube_tags: arr(str),
-    threads_text: str, gbp_title: str, gbp_subtitle: str, hashtags: arr(str),
+    threads_text: str, gbp_title: str, gbp_subtitle: str, hashtags: arr(str), whatsapp_text: str,
   }),
 });
 
@@ -101,7 +104,7 @@ The JSON you return:
 - scenes: key "s1", "s2"…; kind dialogue (people talk) or broll (montage, no lines); mode: first_frame (we first paint the opening frame with the cast portraits, best look; NOT allowed when a child is in the scene), reference (portraits only as face references; required when a child is in the scene), text (no references, e.g. b-roll of hands, places, crowds). setting/camera/action/ambience in English; lines in Spanish (speaker = cast key). duration 4–15. extension: used=true only to continue the same shot (same camera, same people) for more lines, duration 4–10 (the video model refuses longer); otherwise used=false, duration 0, empty action and lines. shots: for broll only, 3–5 one-sentence English shot descriptions; [] for dialogue.
 - edit: the final cut, in order, audio-led. Beat types: line (scene + line index counting base lines then extension lines; hold = seconds of silent reaction kept after the line, 0–2.5; cover_scene/cover_shot = a broll scene and shot index to show over this line while its audio keeps playing, or "" and -1), picture (one broll shot shown for "seconds", 1–4, with its ambience: shots = [{scene, shot}] with exactly one entry), narration (voice-over "text" in Spanish spoken by narrador or narradora over the listed broll "shots"; keep it to what those shots can cover, about 2.6 words per second). Unused fields: scene "", line -1, hold 0, cover_scene "", cover_shot -1, seconds 0, text "", narrator "none", shots []. Every dialogue line must be used exactly once, in an order that tells the story. The first beat is the hook line (or narration).
 - music: one mood key.
-- captions (Spanish): hook_quote = the opening line exactly as spoken; story = 2–3 sentences that retell the episode; bridge = one or two plain sentences connecting the story to life insurance that protects the family and can accumulate cash value ("puede acumular valor en efectivo"); share_line = "Mándale este video a…" style; cta_keyword = ONE uppercase word the viewer can send (e.g. RETIRO, FAMILIA, PLAN); youtube_title ≤ 90 characters, searchable; youtube_tags 6–10; threads_text ≤ 260 characters; gbp_title ≤ 32 characters (for a branded image); gbp_subtitle ≤ 70 characters; hashtags 3–5 without spaces (each starting with #), most important first (the first one is also the Threads topic). Don't add the agent name, phone, links or disclaimers: the pipeline adds them. Never mention AI, artificial intelligence, actors or "dramatización" anywhere (dialogue, narration, captions): Isaac's rule.`;
+- captions (Spanish): hook_quote = the opening line exactly as spoken; story = 2–3 sentences that retell the episode; bridge = one or two plain sentences connecting the story to life insurance that protects the family and can accumulate cash value ("puede acumular valor en efectivo"); share_line = "Mándale este video a…" style; cta_keyword = ONE uppercase word the viewer can send (e.g. RETIRO, FAMILIA, PLAN); youtube_title ≤ 90 characters, searchable; youtube_tags 6–10; threads_text ≤ 260 characters; gbp_title ≤ 32 characters (for a branded image); gbp_subtitle ≤ 70 characters; hashtags 3–5 without spaces (each starting with #), most important first (the first one is also the Threads topic); ${WHATSAPP_BRIEF}. Don't add the agent name, phone, links or disclaimers: the pipeline adds them. Never mention AI, artificial intelligence, actors or "dramatización" anywhere (dialogue, narration, captions): Isaac's rule.`;
 
 function words(s: string) { return tokens(s).length; }
 
@@ -204,7 +207,7 @@ export function validatePlan(p: Plan): string[] {
   });
   for (const s of p.scenes) if (s.kind === "dialogue") allLines(s).forEach((_, i) => { if (!used.has(`${s.key}:${i}`)) errs.push(`line ${s.key}:${i} is never used in the edit`); });
   const est = estimateSeconds(p);
-  if (est < 40 || est > 95) errs.push(`estimated length ${est.toFixed(0)}s: aim for 55–85s`);
+  if (est < 40 || est > 88) errs.push(`estimated length ${est.toFixed(0)}s: aim for 55–80s (WhatsApp Status cuts a video at 90)`);
   const c = p.captions;
   if (c.youtube_title.length > 95) errs.push("youtube_title over 95 characters");
   if ([...c.threads_text].length > 280) errs.push("threads_text over 280 characters");
@@ -212,10 +215,11 @@ export function validatePlan(p: Plan): string[] {
   if (c.gbp_subtitle.length > 75) errs.push("gbp_subtitle over 75 characters");
   if (!/^[A-ZÁÉÍÓÚÑ]{3,12}$/.test(c.cta_keyword)) errs.push("cta_keyword must be one uppercase word");
   if (c.hashtags.length > 5 || c.hashtags.some((h) => !/^#[\p{L}\p{N}_]+$/u.test(h))) errs.push("hashtags: 3–5, each #word");
+  errs.push(...whatsappProblems(c.whatsapp_text ?? "").filter((x) => !x.startsWith("captions.")));
   // compliance on every Spanish string
   for (const s of p.scenes) for (const l of allLines(s)) errs.push(...complianceProblems(`scene ${s.key} line`, l.text));
   for (const b of p.edit) if (b.type === "narration") errs.push(...complianceProblems("narration", b.text));
-  for (const [k, v] of Object.entries(c)) errs.push(...complianceProblems(`captions.${k}`, Array.isArray(v) ? v.join(" ") : v));
+  for (const [k, v] of Object.entries(c)) errs.push(...complianceProblems(`captions.${k}`, Array.isArray(v) ? v.join(" ") : v ?? ""));
   errs.push(...complianceProblems("title", p.title));
   return errs;
 }

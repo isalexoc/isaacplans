@@ -34,6 +34,14 @@ export async function upsertEpisodeRow(e: {
   void id;
 }
 
+/** What happens around the Telegram card (lib/historias/share-card.ts). */
+export async function setEpisodeShare(id: string, set: Partial<Pick<EpisodeRow, "whatsappText" | "whatsappAt" | "stoppedAt" | "telegramVideoId" | "sharedCardAt" | "reminders" | "lastReminderAt">>): Promise<void> {
+  await db.update(historiasEpisodes).set({ ...set, updatedAt: new Date() }).where(eq(historiasEpisodes.id, id));
+}
+export async function episodeByNumber(n: number): Promise<EpisodeRow | null> {
+  return (await db.select().from(historiasEpisodes).where(eq(historiasEpisodes.number, n)).orderBy(desc(historiasEpisodes.createdAt)).limit(1))[0] ?? null;
+}
+
 export async function addSpendRows(rows: { episodeId: string | null; provider: SpendProvider; what: string; usd: number }[]): Promise<void> {
   const values = rows.filter((r) => r.usd > 0).map((r) => ({ id: nanoid(), episodeId: r.episodeId, provider: r.provider, what: r.what.slice(0, 200), amountMicros: toMicros(r.usd) }));
   if (values.length) await db.insert(historiasSpend).values(values);
