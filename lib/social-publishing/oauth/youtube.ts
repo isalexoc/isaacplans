@@ -1,12 +1,13 @@
 const BASE  = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
 
-export function buildYouTubeAuthUrl(state: string): string {
+/** `comments` adds the permission behind the comments inbox (reading and answering). */
+export function buildYouTubeAuthUrl(state: string, comments = false): string {
   const params = new URLSearchParams({
     client_id:     process.env.GOOGLE_OAUTH_CLIENT_ID!,
     redirect_uri:  process.env.YOUTUBE_OAUTH_REDIRECT_URI!,
     response_type: "code",
-    scope:         "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+    scope:         "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly" + (comments ? " https://www.googleapis.com/auth/youtube.force-ssl" : ""),
     access_type:   "offline",
     prompt:        "consent",
     state,

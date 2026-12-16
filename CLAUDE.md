@@ -202,6 +202,7 @@ QStash delivery endpoints (auth via `Upstash-Signature`, not CRON_SECRET):
 - /api/queue/kixie-call-summary: processes one Kixie call (published from the Kixie webhook)
 - /api/queue/social-publish: publishes one scheduled social post at its exact time
 - /api/queue/phone-finder: runs one Phone Finder search (published from the GHL "Find More Phones" webhook)
+- /api/queue/social-comments: QStash schedule every 15 minutes (created once with `pnpm social:comments-schedule`; `--status`, `--stop`); reads new comments on Facebook, Instagram, Threads, YouTube and the Meta ads (`lib/social-comments/`, migration 0053) into the inbox at `/es/admin/comentarios` and sends each new one to Isaac's Telegram. A quiet run never touches Neon: connections and known comments come from Next's data cache (tag `social-comments`, cleared when something is saved or an account is reconnected). Comment permissions are asked for with `?comments=1` on the social OAuth route. TikTok has no comments API for this app. `pnpm test:social-comments`
 - /api/queue/aca-confirmation-finalize: finishes one signed ACA confirmation (PDF archive, CRM Documents file, note, tag; published when the client signs)
 - /api/queue/ai-setter: one AI Setter job: a turn (code rules, then Claude picks one reply or action), a send (re-checks everything, then posts the approved text to GHL) with its verify-send, or a call-now timeout (published from the GHL reply webhook, approvals and the turn itself)
 

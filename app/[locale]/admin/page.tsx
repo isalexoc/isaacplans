@@ -94,6 +94,12 @@ const CONTENT_TOOLS: ToolCard[] = [
 
 const OPERATIONS_TOOLS: ToolCard[] = [
   {
+    title: "Comentarios",
+    description: "Los comentarios de Facebook, Instagram, Threads, YouTube y los anuncios en un solo lugar, con aviso por Telegram cuando llega uno nuevo.",
+    href: "/es/admin/comentarios",
+    icon: MessageSquare,
+  },
+  {
     title: "Créditos de IA",
     description: "Saldo de cada herramienta de IA (ElevenLabs, Gemini, HeyGen, OpenAI, Claude, Cloudinary…) y cuándo recargar.",
     href: "/es/admin/ai-credits",

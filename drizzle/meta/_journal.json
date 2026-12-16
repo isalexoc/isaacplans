@@ -365,6 +365,13 @@
       "when": 1797393436196,
       "tag": "0052_historias_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "5",
+      "when": 1797439447625,
+      "tag": "0053_social_comments",
+      "breakpoints": true
     }
   ]
 }

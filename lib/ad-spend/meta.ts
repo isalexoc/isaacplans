@@ -129,6 +129,28 @@ export async function listMetaCampaigns(adAccountId: string): Promise<MetaResult
   return { ok: true, data: out };
 }
 
+export type MetaAdPost = { adName: string; campaign: string | null; facebookPostId: string | null; instagramMediaId: string | null };
+
+/** The Facebook post and the Instagram post behind every ad that is running, or was edited in the last `days` days. */
+export async function listAdPosts(adAccountId: string, days = 45, now = Date.now()): Promise<MetaResult<MetaAdPost[]>> {
+  const out: MetaAdPost[] = [];
+  let r = await metaGet(`${adAccountId}/ads`, {
+    fields: "name,effective_status,updated_time,campaign{name},creative{effective_object_story_id,effective_instagram_media_id}", limit: "200",
+  });
+  for (let page = 0; page < 5; page++) {
+    if (!r.ok) return r;
+    const d = r.data as { data?: Record<string, any>[]; paging?: { next?: string } };
+    for (const a of d.data ?? []) {
+      if (a.effective_status !== "ACTIVE" && !(Date.parse(a.updated_time) > now - days * 864e5)) continue;
+      const facebookPostId = a.creative?.effective_object_story_id ?? null, instagramMediaId = a.creative?.effective_instagram_media_id ?? null;
+      if (facebookPostId || instagramMediaId) out.push({ adName: String(a.name ?? "Anuncio"), campaign: a.campaign?.name ?? null, facebookPostId, instagramMediaId });
+    }
+    if (!d.paging?.next) break;
+    r = await metaGet(d.paging.next);
+  }
+  return { ok: true, data: out };
+}
+
 /** A campaign's "amount spent" per day between two days (inclusive, ad-account time zone). */
 export async function fetchDailySpend(
   campaignId: string,

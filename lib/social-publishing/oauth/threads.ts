@@ -2,12 +2,12 @@ const BASE  = "https://threads.net/oauth/authorize";
 const TOKEN = "https://graph.threads.net/oauth/access_token";
 const GRAPH = "https://graph.threads.net/v1.0";
 
-/** `stats` adds views and reactions (see buildMetaAuthUrl). */
-export function buildThreadsAuthUrl(state: string, stats = false): string {
+/** `stats` adds views and reactions, `comments` reading and writing replies (see buildMetaAuthUrl). */
+export function buildThreadsAuthUrl(state: string, stats = false, comments = false): string {
   const params = new URLSearchParams({
     client_id:     process.env.THREADS_APP_ID!,
     redirect_uri:  process.env.THREADS_OAUTH_REDIRECT_URI!,
-    scope:         "threads_basic,threads_content_publish" + (stats ? ",threads_manage_insights" : ""),
+    scope:         "threads_basic,threads_content_publish" + (stats || comments ? ",threads_manage_insights" : "") + (comments ? ",threads_read_replies,threads_manage_replies" : ""),
     response_type: "code",
     state,
   });
