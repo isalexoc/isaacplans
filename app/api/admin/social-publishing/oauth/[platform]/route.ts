@@ -43,7 +43,8 @@ export async function GET(
   await db.insert(socialOauthStates).values({
     state,
     userId,
-    platform,
+    // Meta has one return address for both (…/callback/facebook), and the callback rejects any other platform.
+    platform: platform === "instagram" ? "facebook" : platform,
     codeVerifier,
     expiresAt,
   });

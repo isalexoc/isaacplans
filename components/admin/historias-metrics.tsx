@@ -152,7 +152,7 @@ export function ResultsSection({ ranked, rankBy, latest, previous, refreshMetric
             ))}
             {dead.filter((k) => !missing.includes(k)).map((k) => <li key={k}><strong className={STRONG}>{PLATFORM_NAMES[k]}:</strong> la sesión caducó. <a className={LINK} href="/es/admin/social-publishing/connections">Reconectar</a></li>)}
           </ul>
-          <p className={`mt-3 text-xs ${MUTED}`}>Antes de activarlas, el permiso tiene que estar agregado en la app de desarrollador de cada red (Meta: instagram_manage_insights y read_insights; Threads: threads_manage_insights; TikTok: video.list). Si no está, la red muestra un error y la conexión actual sigue publicando igual.</p>
+          <p className={`mt-3 text-xs ${MUTED}`}>Antes de activarlas, el permiso tiene que estar agregado en la app de desarrollador de cada red (Meta: instagram_basic, instagram_manage_insights y read_insights; Threads: threads_manage_insights; TikTok: video.list). Si no está, la red muestra un error y la conexión actual sigue publicando igual.</p>
         </div>
       )}
 
