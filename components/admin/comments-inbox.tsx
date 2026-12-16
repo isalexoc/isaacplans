@@ -1,6 +1,7 @@
-import { ExternalLink, Megaphone } from "lucide-react";
-import { PLATFORM_LABEL, type SourceKey } from "@/lib/social-comments/core";
-import type { CommentRow, InboxFilter, SourceRow } from "@/lib/social-comments/store";
+import { Megaphone } from "lucide-react";
+import { PLATFORM_LABEL, type CommentPlatform, type SourceKey } from "@/lib/social-comments/core";
+import { REPLY_TURN_MS, type CommentRow, type InboxFilter, type SourceRow } from "@/lib/social-comments/store";
+import { CommentActions, type CommentActionsApi } from "./comment-actions";
 import { RefreshButton, StatsButton } from "./historias-buttons";
 
 const CARD = "rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700/70 dark:bg-slate-900/60 dark:shadow-none sm:p-5";
@@ -27,10 +28,10 @@ function ago(d: Date, now = Date.now()): string {
 
 type Props = {
   rows: CommentRow[]; waiting: { platform: string; source: string; n: number }[]; sources: SourceRow[]; filter: InboxFilter;
-  changeStatus?: (fd: FormData) => Promise<void>; checkNow?: () => Promise<void>;
+  changeStatus?: (fd: FormData) => Promise<void>; checkNow?: () => Promise<void>; api?: CommentActionsApi;
 };
 
-export function CommentsInbox({ rows, waiting, sources, filter, changeStatus, checkNow }: Props) {
+export function CommentsInbox({ rows, waiting, sources, filter, changeStatus, checkNow, api }: Props) {
   const total = waiting.reduce((n, w) => n + w.n, 0), fromAds = waiting.filter((w) => w.source === "ad").reduce((n, w) => n + w.n, 0);
   const link = (next: Partial<InboxFilter>) => {
     const f = { ...filter, ...next }, p = new URLSearchParams();
@@ -88,22 +89,22 @@ export function CommentsInbox({ rows, waiting, sources, filter, changeStatus, ch
               <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE[c.platform] ?? BADGE.threads}`}>{PLATFORM_LABEL[c.platform as SourceKey]}</span>
               <span className={`font-semibold ${STRONG}`}>{c.ours ? "Tú" : c.author ?? "Alguien"}</span>
               <span className={MUTED}>{ago(c.commentedAt)}</span>
-              {!c.ours && STATUS[c.status] && <span className={`ml-auto text-xs font-semibold ${MUTED}`}>{STATUS[c.status]}</span>}
+              {!c.ours && (c.hidden || STATUS[c.status]) && <span className={`ml-auto text-xs font-semibold ${MUTED}`}>{c.hidden ? "Oculto" : STATUS[c.status]}</span>}
             </div>
             <p className={`mt-2 whitespace-pre-wrap break-words ${STRONG}`}>{c.body}</p>
             <p className={`mt-2 flex items-start gap-1.5 text-xs ${MUTED}`}>
               {c.source === "ad" ? <><Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>Anuncio «{c.adName}»{c.campaign ? ` · ${c.campaign}` : ""}</span></> : <span>{c.postTitle ? `En: «${c.postTitle}»` : "En una publicación"}</span>}
             </p>
+            {c.replyText && c.status === "answered" && <p className={`mt-2 border-l-2 border-[#00B4D8] pl-3 text-sm ${MUTED}`}>Respondiste: {c.replyText}</p>}
             {!c.ours && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {c.permalink && <a href={c.permalink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-[#0077B6] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#006399]">Responder en {PLATFORM_LABEL[c.platform as SourceKey]} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /></a>}
-                {(c.status === "new" ? [["answered", "Ya respondí"], ["ignored", "Ignorar"]] : [["new", "Volver a pendientes"]]).map(([status, label]) => (
+              <CommentActions id={c.id} platform={c.platform as CommentPlatform} network={PLATFORM_LABEL[c.platform as SourceKey]} author={c.author} hidden={c.hidden} inCrm={!!c.contactId} replied={!!c.replyAt && (c.status === "answered" || Date.now() - c.replyAt.getTime() < REPLY_TURN_MS)} permalink={c.permalink} api={api}>
+                {(c.status === "new" ? [["answered", "Ya respondí"], ["ignored", "Ignorar"]] : c.hidden ? [] : [["new", "Volver a pendientes"]]).map(([status, label]) => (
                   <form key={status} action={changeStatus}>
                     <input type="hidden" name="id" value={c.id} /><input type="hidden" name="status" value={status} />
                     <button type="submit" className={OUTLINE}>{label}</button>
                   </form>
                 ))}
-              </div>
+              </CommentActions>
             )}
           </li>
         ))}

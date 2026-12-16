@@ -133,7 +133,7 @@ export function answeredByIsaac(list: Pick<FoundComment, "key" | "ours" | "paren
 
 /** Platform error → what can be done about it. */
 export function statusOf(error: { code?: number | string; message?: string; errors?: { reason?: string }[] } | undefined): { status: SourceStatus; note: string } {
-  const note = oneLine(error?.message ?? "error", 200), code = Number(error?.code);
+  const note = oneLine((error?.message ?? "error").replace(/<[^>]+>/g, ""), 200), code = Number(error?.code); // YouTube answers with HTML
   const all = `${note} ${error?.errors?.map((e) => e.reason).join(" ") ?? ""}`;
   if (code === 190 || code === 401 || /session has been invalidated|invalid_grant|expired or revoked|invalid authentication/i.test(all)) return { status: "reconnect", note };
   if (code === 10 || (code >= 200 && code < 300) || /permission|insufficient.*scope|insufficientPermissions/i.test(all)) return { status: "no_permission", note };

@@ -60,3 +60,30 @@ assert.equal(commentMessage({ ...fb[0], source: "ad", ...AD }), "💬 Facebook �
 const many = digestMessage(Array.from({ length: 10 }, () => fb[0]));
 assert.match(many, /^💬 10 comentarios nuevos/); assert.match(many, /…y 2 más$/);
 console.log("social comments: ok");
+
+// ── answering ──
+const answer = async () => {
+  const { businessOf, replyProblem, replyTarget, replyWarnings, WHATSAPP } = await import("@/lib/social-comments/reply-rules");
+  assert.equal(businessOf({ campaign: "11-23-26 | Legal Shield | Video Call | 1", adName: "Ad1", postTitle: null }), "legal_shield");
+  assert.equal(businessOf({ campaign: "10-29-2026 | IUL | Lead Form | 19 states", adName: null, postTitle: null }), "insurance");
+  assert.notEqual(WHATSAPP.insurance, WHATSAPP.legal_shield);
+
+  // Isaac's real answers are fine; the risky ones are pointed out.
+  for (const ok of ["¡Hola! Con gusto le damos toda la información 🙏 Escríbanos por WhatsApp al (540) 681-3507", "¡Amén! Muchas gracias por sus bendiciones 🙏", "Escríbanos por WhatsApp y le atendemos lo antes posible."]) assert.deepEqual(replyWarnings(ok), [], ok);
+  assert.deepEqual(replyWarnings("Es una inversión garantizada del 8%").length, 3);
+  assert.deepEqual(replyWarnings("Los planes empiezan desde $29.95 al mes"), ["da un precio en público"]);
+  assert.deepEqual(replyWarnings("Mándeme su número de teléfono por aquí"), ["le pide datos personales en público"]);
+
+  assert.equal(replyProblem("instagram", "x".repeat(301)), "Es muy larga: el máximo son 300 caracteres.");
+  assert.equal(replyProblem("facebook", "x".repeat(301)), null);
+  assert.match(replyProblem("threads", "   ") ?? "", /primero/);
+
+  // Instagram and YouTube: an answer to a reply goes to the first comment and names the person. Facebook and Threads: to that very one.
+  const base = { externalId: "77", parentKey: "instagram:11", author: "ana" };
+  assert.deepEqual(replyTarget({ platform: "instagram", ...base }, " hola "), { id: "11", text: "@ana hola" });
+  assert.deepEqual(replyTarget({ platform: "instagram", ...base, parentKey: null }, "hola"), { id: "77", text: "hola" });
+  assert.deepEqual(replyTarget({ platform: "youtube", externalId: "Ugx1.r9", parentKey: "youtube:Ugx1", author: "@rosa" }, "gracias @Rosa"), { id: "Ugx1", text: "gracias @Rosa" });
+  assert.deepEqual(replyTarget({ platform: "facebook", externalId: "1_2", parentKey: "facebook:1", author: "Ana" }, "hola"), { id: "1_2", text: "hola" });
+  console.log("comment replies: ok");
+};
+answer().catch((e) => { console.error(e); process.exit(1); });
