@@ -119,6 +119,18 @@ export function newComments(found: FoundComment[], known: ReadonlySet<string>, n
 
 export const shouldAnnounce = (c: Pick<FoundComment, "ours" | "commentedAt">, now = new Date()) => !c.ours && now.getTime() - c.commentedAt.getTime() <= ANNOUNCE_HOURS * 36e5;
 
+/**
+ * A reply this fast is the CRM's automatic one ("Gracias por comentar… envíeme la palabra IUL"), sent about 40 seconds
+ * after the comment (seen 2026-12-16). It doesn't count as an answer: the person is still waiting for Isaac.
+ */
+export const AUTO_REPLY_MS = 3 * 60e3;
+
+/** The comments that Isaac himself already answered, among the ones just read. */
+export function answeredByIsaac(list: Pick<FoundComment, "key" | "ours" | "parentKey" | "commentedAt">[]): Set<string> {
+  const at = new Map(list.map((c) => [c.key, c.commentedAt.getTime()]));
+  return new Set(list.filter((r) => r.ours && r.parentKey && at.has(r.parentKey) && r.commentedAt.getTime() - at.get(r.parentKey)! > AUTO_REPLY_MS).map((r) => r.parentKey!));
+}
+
 /** Platform error → what can be done about it. */
 export function statusOf(error: { code?: number | string; message?: string; errors?: { reason?: string }[] } | undefined): { status: SourceStatus; note: string } {
   const note = oneLine(error?.message ?? "error", 200), code = Number(error?.code);
