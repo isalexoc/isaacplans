@@ -57,6 +57,13 @@ listening; an IUL sale can run 2 hours and it must work every time whatever it c
   written, merged to main and pushed. **Still needs**: a real call with Kixie to confirm Entire Screen + system audio
   carries the client; IUL answers for the four uncovered objection kinds; decision on a Claude meaning-based matcher.
 
+In progress: **Comments inbox** (branch `feature/social-comments-inbox`, migration 0053 applied, worked in the
+`isaacplans-credits` worktree). Isaac's ask (2026-12-16): every comment from organic posts and ads in one place on the
+site, with Telegram alerts. Step 1 (this branch): read + alert + mark as answered/ignored; his own replies from the phone
+mark the comment as answered. Ads are found through the Marketing API (active, or edited in the last 45 days) and labeled
+with ad and campaign. **Needs Isaac**: comment permissions for Meta, Threads and YouTube. Step 2 (not started): reply from
+the site with a suggested answer he approves, hide spam, send a commenter to the CRM.
+
 In progress: **Historias IUL numbers and Top 10** (branch `feature/historias-metrics`, migration 0052 applied, worked in
 the `isaacplans-credits` worktree). Isaac's ask (2026-12-15): views and relevant numbers of every post next to its link on
 `/es/admin/historias`, plus a Top 10 of the series by views and popularity. Daily cron + "Actualizar números" button →

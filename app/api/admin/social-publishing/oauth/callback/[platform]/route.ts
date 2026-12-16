@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { eq, and, lt } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { socialOauthStates } from "@/lib/db/schema";
@@ -176,6 +177,7 @@ export async function GET(
     return errRedirect(msg);
   }
 
+  revalidateTag("social-comments"); // the comments job keeps a copy of the connections (lib/social-comments/run.ts)
   return NextResponse.redirect(
     new URL(`${ADMIN_REDIRECT}?connected=${platform}`, process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.isaacplans.com")
   );

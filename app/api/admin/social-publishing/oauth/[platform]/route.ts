@@ -18,6 +18,7 @@ export async function GET(
 
   const { platform } = await params;
   const stats = req.nextUrl.searchParams.get("stats") === "1";
+  const comments = req.nextUrl.searchParams.get("comments") === "1";
   const state = nanoid(21);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
@@ -25,9 +26,9 @@ export async function GET(
   let url: string;
 
   if (platform === "facebook" || platform === "instagram") {
-    url = buildMetaAuthUrl(state, stats);
+    url = buildMetaAuthUrl(state, stats, comments);
   } else if (platform === "threads") {
-    url = buildThreadsAuthUrl(state, stats);
+    url = buildThreadsAuthUrl(state, stats, comments);
   } else if (platform === "google_business") {
     url = buildGoogleAuthUrl(state);
   } else if (platform === "tiktok") {
@@ -35,7 +36,7 @@ export async function GET(
     codeVerifier = pkce.codeVerifier;
     url = buildTikTokAuthUrl(state, pkce.codeChallenge);
   } else if (platform === "youtube") {
-    url = buildYouTubeAuthUrl(state);
+    url = buildYouTubeAuthUrl(state, comments);
   } else {
     return NextResponse.json({ error: `Unknown platform: ${platform}` }, { status: 400 });
   }

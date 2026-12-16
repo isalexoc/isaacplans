@@ -1810,3 +1810,41 @@ export const historiasMetrics = pgTable("historias_metrics", {
 }, (t) => ({
   episodeIdx: index("historias_metrics_episode_idx").on(t.episodeId, t.platform, t.day),
 }));
+
+/**
+ * Comments people leave on Isaac's posts and ads (Facebook, Instagram, Threads, YouTube), gathered every 15 minutes
+ * by /api/queue/social-comments for /admin/comentarios. The job compares against a cached copy and only writes when
+ * something is new, so Neon stays asleep the rest of the time.
+ */
+export const socialComments = pgTable("social_comments", {
+  id:          text("id").primaryKey(),               // "<platform>:<comment id>"
+  platform:    text("platform").notNull(),            // facebook|instagram|threads|youtube
+  externalId:  text("external_id").notNull(),         // the id the platform needs to reply to it
+  postId:      text("post_id").notNull(),
+  parentKey:   text("parent_key"),                    // the comment it answers (same format as id)
+  author:      text("author"),
+  authorId:    text("author_id"),
+  body:        text("body").notNull(),
+  ours:        boolean("ours").notNull().default(false),
+  source:      text("source").notNull(),              // ad|organic
+  adName:      text("ad_name"),
+  campaign:    text("campaign"),
+  postTitle:   text("post_title"),
+  permalink:   text("permalink"),
+  status:      text("status").notNull().default("new"),    // new|answered|ignored
+  notify:      text("notify").notNull().default("none"),   // none|pending|sent (the Telegram line)
+  commentedAt: timestamp("commented_at").notNull(),
+  createdAt:   timestamp("created_at").defaultNow().notNull(),
+  updatedAt:   timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  statusIdx: index("social_comments_status_idx").on(t.status, t.commentedAt),
+  parentIdx: index("social_comments_parent_idx").on(t.parentKey),
+}));
+
+/** Can each source be read? One row per source; written when that changes, and once a day as a sign of life. */
+export const socialCommentSources = pgTable("social_comment_sources", {
+  source:    text("source").primaryKey(),             // facebook|instagram|threads|youtube|ads
+  status:    text("status").notNull(),                // ok|no_permission|reconnect|error
+  note:      text("note"),
+  checkedAt: timestamp("checked_at").defaultNow().notNull(),
+});

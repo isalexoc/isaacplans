@@ -56,7 +56,9 @@
     "historias": "tsx scripts/historias/cli.ts",
     "test:historias-speakers": "tsx scripts/test-historias-speakers.ts",
     "test:historias-ranking": "tsx scripts/test-historias-ranking.ts",
-    "test:threads-renewal": "tsx --conditions=react-server scripts/test-threads-renewal.ts"
+    "test:threads-renewal": "tsx --conditions=react-server scripts/test-threads-renewal.ts",
+    "test:social-comments": "tsx scripts/test-social-comments.ts",
+    "social:comments-schedule": "tsx scripts/social-comments-schedule.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",
