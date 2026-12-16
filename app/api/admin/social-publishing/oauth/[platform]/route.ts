@@ -33,7 +33,7 @@ export async function GET(
   } else if (platform === "tiktok") {
     const pkce = generatePkce();
     codeVerifier = pkce.codeVerifier;
-    url = buildTikTokAuthUrl(state, pkce.codeChallenge, stats);
+    url = buildTikTokAuthUrl(state, pkce.codeChallenge);
   } else if (platform === "youtube") {
     url = buildYouTubeAuthUrl(state);
   } else {

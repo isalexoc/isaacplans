@@ -17,6 +17,7 @@ export function buildThreadsAuthUrl(state: string, stats = false): string {
 export async function exchangeThreadsCode(code: string): Promise<{
   accessToken: string;
   threadsUserId: string;
+  expiresAt: Date;
 }> {
   const res = await fetch(TOKEN, {
     method: "POST",
@@ -43,5 +44,23 @@ export async function exchangeThreadsCode(code: string): Promise<{
   const llData = await llRes.json();
   if (llData.error) throw new Error(llData.error.message ?? "Token exchange failed");
 
-  return { accessToken: llData.access_token, threadsUserId: String(data.user_id) };
+  return { accessToken: llData.access_token, threadsUserId: String(data.user_id), expiresAt: expiry(llData.expires_in) };
+}
+
+/** 60 days unless Threads says otherwise. */
+const expiry = (seconds: unknown) => new Date(Date.now() + (Number(seconds) > 0 ? Number(seconds) : 60 * 86400) * 1000);
+
+/** The access no longer works and can't be renewed: only reconnecting brings it back. */
+export class ThreadsTokenDeadError extends Error {}
+
+/** Another 60 days for a working access that is at least a day old. */
+export async function refreshThreadsToken(accessToken: string): Promise<{ accessToken: string; expiresAt: Date }> {
+  const res = await fetch(`https://graph.threads.net/refresh_access_token?${new URLSearchParams({ grant_type: "th_refresh_token", access_token: accessToken })}`,
+    { signal: AbortSignal.timeout(20_000), cache: "no-store" });
+  const data = await res.json().catch(() => ({}));
+  if (data.access_token) return { accessToken: data.access_token, expiresAt: expiry(data.expires_in) };
+  const message = data.error?.message ?? `HTTP ${res.status}`;
+  // Retire it only when Threads itself says the session is over, never on a passing failure.
+  if (data.error?.code === 190 && /invalidated|expired|revoked|not authorized|logged out/i.test(message)) throw new ThreadsTokenDeadError(message);
+  throw new Error(message);
 }
