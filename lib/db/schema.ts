@@ -1833,6 +1833,10 @@ export const socialComments = pgTable("social_comments", {
   permalink:   text("permalink"),
   status:      text("status").notNull().default("new"),    // new|answered|ignored
   notify:      text("notify").notNull().default("none"),   // none|pending|sent (the Telegram line)
+  replyText:   text("reply_text"),                    // what Isaac answered from the inbox
+  replyAt:     timestamp("reply_at"),                 // set before posting, so two clicks can't post twice
+  hidden:      boolean("hidden").notNull().default(false), // hidden on the platform from the inbox
+  contactId:   text("contact_id"),                    // the CRM contact made from this comment
   commentedAt: timestamp("commented_at").notNull(),
   createdAt:   timestamp("created_at").defaultNow().notNull(),
   updatedAt:   timestamp("updated_at").defaultNow().notNull(),

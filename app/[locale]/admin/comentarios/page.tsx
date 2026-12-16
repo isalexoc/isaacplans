@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { getIsAdmin } from "@/lib/auth/admin";
 import { loadInbox, type InboxFilter } from "@/lib/social-comments/store";
 import { CommentsInbox } from "@/components/admin/comments-inbox";
-import { changeStatus, checkNow } from "./actions";
+import { changeStatus, checkNow, hideComment, publishReply, sendToCrm, suggestReply } from "./actions";
 
 export const metadata: Metadata = {
   title: "Comentarios | Isaac Plans",
@@ -23,5 +23,5 @@ export default async function CommentsPage({ searchParams }: { searchParams: Pro
 
   const sp = await searchParams;
   const filter: InboxFilter = { estado: sp.estado === "todos" ? "todos" : "pendientes", red: pick(sp.red, ["facebook", "instagram", "threads", "youtube"]), origen: pick(sp.origen, ["ad", "organic"]) };
-  return <CommentsInbox {...(await loadInbox(filter))} filter={filter} changeStatus={changeStatus} checkNow={checkNow} />;
+  return <CommentsInbox {...(await loadInbox(filter))} filter={filter} changeStatus={changeStatus} checkNow={checkNow} api={{ suggestReply, publishReply, hideComment, sendToCrm }} />;
 }

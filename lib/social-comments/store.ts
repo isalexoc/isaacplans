@@ -1,5 +1,5 @@
 /** The comments inbox in the database. */
-import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { socialComments, socialCommentSources, socialPlatformConnections } from "@/lib/db/schema";
 import { answeredByIsaac, AUTO_REPLY_MS, MAX_AGE_DAYS, shouldAnnounce, type CommentPlatform, type FoundComment, type SourceKey, type SourceStatus } from "./core";
@@ -76,4 +76,49 @@ export async function loadInbox(f: InboxFilter): Promise<{ rows: CommentRow[]; w
     db.select().from(socialCommentSources),
   ]);
   return { rows, waiting, sources };
+}
+
+export async function getComment(id: string): Promise<CommentRow | null> {
+  return (await db.select().from(socialComments).where(eq(socialComments.id, id)).limit(1))[0] ?? null;
+}
+
+/** Isaac's latest real answers (never the CRM's automatic ones), so a suggestion sounds like him. */
+export async function answerExamples(limit = 10): Promise<{ comment: string; reply: string }[]> {
+  const replies = await db.select().from(socialComments).where(and(eq(socialComments.ours, true), sql`${socialComments.parentKey} is not null`)).orderBy(desc(socialComments.commentedAt)).limit(60);
+  if (!replies.length) return [];
+  const parents = new Map((await db.select().from(socialComments).where(inArray(socialComments.id, replies.map((r) => r.parentKey!)))).map((p) => [p.id, p]));
+  return replies.flatMap((r) => {
+    const p = parents.get(r.parentKey!);
+    return p && !p.ours && r.commentedAt.getTime() - p.commentedAt.getTime() > AUTO_REPLY_MS ? [{ comment: p.body, reply: r.body }] : [];
+  }).slice(0, limit);
+}
+
+/**
+ * Two clicks (or two open tabs) can't post twice: only the first one gets the turn. When the platform didn't answer in
+ * time the turn stays taken for 20 minutes: long enough for the 15-minute check to find the answer if it did go up.
+ */
+export const REPLY_TURN_MS = 20 * 60e3;
+export async function claimReply(id: string, text: string): Promise<boolean> {
+  const rows = await db.update(socialComments).set({ replyText: text, replyAt: new Date(), updatedAt: new Date() }).where(and(eq(socialComments.id, id), or(isNull(socialComments.replyAt), and(eq(socialComments.status, "new"), lt(socialComments.replyAt, new Date(Date.now() - REPLY_TURN_MS)))))).returning({ id: socialComments.id });
+  return rows.length === 1;
+}
+export async function releaseReply(id: string): Promise<void> {
+  await db.update(socialComments).set({ replyText: null, replyAt: null, updatedAt: new Date() }).where(eq(socialComments.id, id));
+}
+
+/** The answer is up: the comment is done, and the answer is saved as ours so the next check doesn't see it as news. */
+export async function recordReply(c: CommentRow, postedId: string | null, text: string): Promise<void> {
+  await db.update(socialComments).set({ status: "answered", updatedAt: new Date() }).where(eq(socialComments.id, c.id));
+  if (!postedId) return;
+  await db.insert(socialComments).values({
+    id: `${c.platform}:${c.platform === "facebook" ? postedId.split("_").at(-1) : postedId}`, platform: c.platform, externalId: postedId, postId: c.postId, parentKey: c.id, author: null, body: text,
+    ours: true, source: c.source, adName: c.adName, campaign: c.campaign, postTitle: c.postTitle, permalink: c.permalink, status: "answered", notify: "none", commentedAt: new Date(),
+  }).onConflictDoNothing();
+}
+
+export async function recordHidden(id: string, hidden: boolean): Promise<void> {
+  await db.update(socialComments).set({ hidden, ...(hidden ? { status: "ignored" } : {}), updatedAt: new Date() }).where(eq(socialComments.id, id));
+}
+export async function recordContact(id: string, contactId: string): Promise<void> {
+  await db.update(socialComments).set({ contactId, updatedAt: new Date() }).where(eq(socialComments.id, id));
 }
