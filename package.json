@@ -58,6 +58,7 @@
     "test:historias-ranking": "tsx scripts/test-historias-ranking.ts",
     "test:threads-renewal": "tsx --conditions=react-server scripts/test-threads-renewal.ts",
     "test:social-comments": "tsx scripts/test-social-comments.ts",
+    "test:historias-share": "tsx scripts/test-historias-share.ts",
     "social:comments-schedule": "tsx scripts/social-comments-schedule.ts"
   },
   "dependencies": {

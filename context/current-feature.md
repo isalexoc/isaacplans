@@ -57,6 +57,11 @@ listening; an IUL sale can run 2 hours and it must work every time whatever it c
   written, merged to main and pushed. **Still needs**: a real call with Kixie to confirm Entire Screen + system audio
   carries the client; IUL answers for the four uncovered objection kinds; decision on a Claude meaning-based matcher.
 
+In progress: **Historias IUL on Isaac's WhatsApp Status** (branch `feature/historias-whatsapp`, migration 0055 applied).
+WhatsApp has no official way to post a Status, so the early Telegram message (his last look before the episode goes out)
+now brings a ready caption with a copy button, "Ya lo subí" with reminders until he taps it, and "No publicar". New
+episodes are planned to fit the 90 seconds of a Status.
+
 In progress: **Comments inbox** (branch `feature/social-comments-inbox`, migration 0053 applied, worked in the
 `isaacplans-credits` worktree). Isaac's ask (2026-12-16): every comment from organic posts and ads in one place on the
 site, with Telegram alerts. Step 1 (this branch): read + alert + mark as answered/ignored; his own replies from the phone

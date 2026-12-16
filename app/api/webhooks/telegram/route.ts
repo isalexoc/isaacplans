@@ -6,6 +6,7 @@ import {
   answerTelegramCallback,
   editTelegramMessageText,
   sendTelegramMessage,
+  type TelegramButton,
 } from "@/lib/telegram/api";
 import {
   getTelegramLeadsConfig,
@@ -54,7 +55,7 @@ function verifySecret(req: NextRequest, secret: string): boolean {
 }
 
 type CallbackUpdate = Extract<NormalizedUpdate, { kind: "callback_query" }>;
-type CallbackReply = { toast: string; editText?: string };
+type CallbackReply = { toast: string; editText?: string; rows?: TelegramButton[][] };
 
 /**
  * Loaded on demand so the AI Setter's module graph can never break lead capture: if it fails to
@@ -70,6 +71,17 @@ async function runAiSetterCallback(update: CallbackUpdate, log: TelegramLogger):
   } catch (err) {
     log.error("AI Setter button handler failed", { error: err instanceof Error ? err.name : "unknown" });
     return { toast: "Error, abre el panel" };
+  }
+}
+
+/** "Ya lo subí" / "No publicar" on an episode of Historias IUL. Loaded on demand for the same reason. */
+async function runHistoriasCallback(update: CallbackUpdate, log: TelegramLogger): Promise<CallbackReply> {
+  try {
+    const { handleHistoriasCallback } = await import("@/lib/historias/telegram-actions");
+    return await handleHistoriasCallback(update.data);
+  } catch (err) {
+    log.error("Historias button handler failed", { error: err instanceof Error ? err.name : "unknown" });
+    return { toast: "No se guardó. Intenta otra vez." };
   }
 }
 
@@ -97,15 +109,16 @@ async function handleCallbackQuery(
     return NextResponse.json({ ok: true, ignored: "callback_not_allowed" });
   }
 
-  if (!update.data.startsWith("ais:")) {
+  const historias = update.data.startsWith("his:");
+  if (!historias && !update.data.startsWith("ais:")) {
     await answerTelegramCallback(update.callbackQueryId, "Acción desconocida", config);
     return NextResponse.json({ ok: true, ignored: "callback_unknown" });
   }
 
-  const reply = await runAiSetterCallback(update, log);
+  const reply = historias ? await runHistoriasCallback(update, log) : await runAiSetterCallback(update, log);
   await answerTelegramCallback(update.callbackQueryId, reply.toast, config);
   if (reply.editText && update.chatId && update.messageId) {
-    await editTelegramMessageText(update.chatId, update.messageId, reply.editText, config);
+    await editTelegramMessageText(update.chatId, update.messageId, reply.editText, config, reply.rows);
   }
   return NextResponse.json({ ok: true, kind: "callback_query" });
 }

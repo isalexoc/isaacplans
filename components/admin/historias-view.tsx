@@ -189,7 +189,7 @@ export function HistoriasView({ projection: p, control, ledger, metrics, rankBy 
           </thead>
           <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900/40">
             {p.episodes.map((e) => {
-              const st = STATUS[e.status] ?? { label: e.status, cls: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300" };
+              const st = e.stoppedAt && e.status !== "published" ? { label: "Detenida por ti", cls: STATUS.held.cls } : STATUS[e.status] ?? { label: e.status, cls: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300" };
               const res = (e.results ?? {}) as Record<string, PlatformResult>;
               const c = e.costByProvider;
               const pop = byId.get(e.id);
@@ -203,7 +203,7 @@ export function HistoriasView({ projection: p, control, ledger, metrics, rankBy 
                     {e.hook && <p className={`mt-1 text-xs italic ${MUTED}`}>«{e.hook}»</p>}
                     {e.note && (e.status === "held" || e.status === "failed") && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{e.note.slice(0, 220)}</p>}
                   </td>
-                  <td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${st.cls}`}>{st.label}</span></td>
+                  <td className="px-4 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${st.cls}`}>{st.label}</span>{e.whatsappAt && <p className={`mt-1 text-xs ${MUTED}`}>En tu WhatsApp ✓</p>}</td>
                   <td className={`px-4 py-3 ${STRONG}`}>{e.airDate ? day(e.airDate) : "—"}</td>
                   <td className="px-4 py-3">
                     <p className={STRONG}>{e.costMicros ? money(e.costMicros / 1e6) : "—"}</p>

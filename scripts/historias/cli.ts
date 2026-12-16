@@ -5,6 +5,7 @@
  *   pnpm historias publicar                       post whatever is due now (Threads/Google at noon, the rest at 9 PM ET)
  *   pnpm historias planear                        write a plan only (prints it; nothing is generated or posted)
  *   pnpm historias estado                         the series at a glance
+ *   pnpm historias avisar <n>                     send an episode to Isaac's Telegram again (video + WhatsApp card)
  *
  * Windows Task Scheduler runs `producir` early each morning and `publicar` at noon and 9 PM.
  * A file named PAUSA.txt in the _motor folder pauses both. Private files: HISTORIAS_DIR (see config.ts).
@@ -23,6 +24,7 @@ import { ensureDir, folderName, log, readJson, Spend, todayNY, writeJson } from 
 import { postManifest } from "../social-post";
 import cloudinary from "@/config/cloudinary";
 import { heartbeat, recordSpend, remotePaused, runwayAlert, syncEpisode } from "./sync";
+import { remindShares, sendShareCard, stoppedEpisodes } from "./share";
 import { addSpendRows, spendByEpisode } from "@/lib/historias/store";
 import type { SocialPlatform } from "@/lib/social-publishing/types";
 
@@ -99,10 +101,7 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
     rememberCast(plan, folder, tag);
     writeJson(`${folder}/costos.json`, { total: spend.total, items: spend.items });
     log(`${tag} ready: ${made.seconds.toFixed(1)}s, $${spend.total.toFixed(2)}, airs ${airDate}`);
-    await telegramVideo(made.phone,
-      `🎬 Historias IUL · ${tag} «${plan.title}» está lista (${Math.round(made.seconds)} s).\n` +
-      `Sale el ${prettyDate(airDate)}: 9:00 PM (Nueva York) en TikTok, Instagram, Facebook y YouTube; Threads y Google a las 12:00 PM.\n` +
-      `Para tu estado de WhatsApp: reenvía este video.\nCosto: $${spend.total.toFixed(2)}. Para pausar la serie, escríbele a Claude o crea PAUSA.txt en la carpeta _motor.`);
+    await tellIsaac(rec, plan, made.phone, Math.round(made.seconds));
     return true;
   } catch (e) {
     const msg = (e as Error).message;
@@ -120,6 +119,22 @@ async function makeOne(force: boolean, resume?: EpisodeRecord): Promise<boolean>
   } finally {
     await recordSpend(rec?.id ?? null, spend.items);
   }
+}
+
+/** His last look before it goes out: the video, and under it the card with the WhatsApp caption and the stop button. */
+async function tellIsaac(rec: EpisodeRecord, plan: Plan, phone: string, seconds: number): Promise<void> {
+  const id = await telegramVideo(phone,
+    `🎬 Historias IUL · Ep${String(rec.number).padStart(2, "0")} «${rec.title}» está lista (${seconds} s).\n` +
+    `Sale el ${prettyDate(rec.airDate!)}: 12:00 PM (Nueva York) en Threads y Google; 9:00 PM en TikTok, Instagram, Facebook y YouTube.\n` +
+    `Si algo no te gusta, presiona «No publicar» en el mensaje de abajo.${rec.costUsd ? `\nCosto: $${rec.costUsd.toFixed(2)}.` : ""}`);
+  await sendShareCard(rec, plan, id);
+}
+
+async function avisar(n: number): Promise<void> {
+  const rec = loadState().episodes.find((e) => e.number === n);
+  const plan = rec && readJson<Plan | null>(`${rec.folder}/plan.json`, null), phone = plan && `${rec.folder}/${plan.slug}-telefono.mp4`;
+  if (!rec || !plan || !phone || !existsSync(phone)) throw new Error(`episode ${n} has no phone copy to send`);
+  await tellIsaac(rec, plan, phone, Math.round(readJson<{ seconds?: number }>(`${rec.folder}/qa.json`, {}).seconds ?? 0));
 }
 
 /** Upload the finished video and card now (not at publish time) so /admin/historias can play them. */
@@ -186,7 +201,13 @@ async function publicar() {
   let ok = true, message = "nada para publicar";
   await withLock(`${MOTOR}/.publicando.lock`, async () => {
     const today = todayNY();
+    let stopped: Set<number>;
+    try { stopped = await stoppedEpisodes(); } catch (e) {
+      // Publishing what he stopped is worse than publishing late (and without the database nothing can be posted anyway).
+      ok = false; message = "no pude revisar si detuviste algún episodio"; log(`nothing published: ${message} (${(e as Error).message.slice(0, 120)})`); return;
+    }
     for (const e of loadState().episodes.filter((x) => x.status === "ready" && (x.airDate ?? "9999") <= today)) {
+      if (stopped.has(e.number)) { log(`Ep${String(e.number).padStart(2, "0")}: stopped by Isaac, not published`); message = `Ep${String(e.number).padStart(2, "0")} detenido por ti`; continue; }
       const manifest = `${e.folder}/publicacion.json`;
       const resultsPath = `${e.folder}/publicacion.results.json`;
       const prev = readJson<Record<string, { status: string }>>(resultsPath, {});
@@ -211,6 +232,7 @@ async function publicar() {
       }
     }
   });
+  await remindShares();
   await heartbeat({ cmd: "publicar", startedAt, endedAt: new Date().toISOString(), ok, message });
 }
 
@@ -256,6 +278,7 @@ async function main() {
   else if (cmd === "planear") await planear();
   else if (cmd === "estado") estado();
   else if (cmd === "sincronizar") await sincronizar();
+  else if (cmd === "avisar") await avisar(Number(args[0]));
   else if (cmd === "costo-estimado") {
     // pnpm historias costo-estimado <episodeId> <geminiUsd> <anthropicUsd>: for episodes made before spend tracking
     const [id, g, a] = args;
@@ -270,7 +293,7 @@ async function main() {
     await withLock(LOCK_FILE, () => makeOne(true, rec));
   }
   else if (cmd === "diario") { await publicar(); await producir(args); }
-  else throw new Error("usage: pnpm historias producir|publicar|planear|estado|diario|reanudar <n>|sincronizar");
+  else throw new Error("usage: pnpm historias producir|publicar|planear|estado|diario|reanudar <n>|sincronizar|avisar <n>");
 }
 
 main().then(() => process.exit(0)).catch(async (e) => {
