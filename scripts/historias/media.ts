@@ -64,9 +64,9 @@ export async function sceneCuts(src: string, threshold = 0.32): Promise<number[]
 export const toFrames = (sec: number) => Math.max(1, Math.round(sec * FPS));
 
 /** Picture only, exactly `frames` frames from `src` starting at t0, cover-cropped to 1080x1920 at 24 fps. */
-export async function videoSegment(src: string, t0: number, frames: number, out: string): Promise<string> {
+export async function videoSegment(src: string, t0: number, frames: number, out: string, crop?: { x: number; y: number; w: number; h: number }): Promise<string> {
   await ff(["-ss", Math.max(0, t0).toFixed(4), "-i", src, "-an",
-    "-vf", `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=10`,
+    "-vf", `${crop ? `crop=${crop.w}:${crop.h}:${crop.x}:${crop.y},` : ""}scale=${W}:${H}:force_original_aspect_ratio=increase${crop ? ":flags=lanczos" : ""},crop=${W}:${H},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=10`,
     "-frames:v", String(frames), "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", out]);
   return out;
 }

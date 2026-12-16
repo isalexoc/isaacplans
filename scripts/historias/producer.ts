@@ -1,6 +1,8 @@
 /**
  * Plan → finished video. Each scene is generated, then checked: the dialogue against the script (Scribe +
- * alignment) and the picture by Claude looking at frames. A failed scene is generated again with a fix.
+ * alignment), the voice and the lips of every phrase against the person who should be speaking (speakers.ts), and
+ * the picture by Claude looking at frames. A failed scene is generated again with a fix; a phrase that only came
+ * out of the wrong mouth is covered with another shot instead, which costs nothing.
  * The edit is audio-led (the spoken lines decide the timing), b-roll covers lines when the plan says so,
  * a music bed goes under, and the last picture runs on for a moment under the music.
  */
@@ -19,6 +21,7 @@ import { allLines, type CastMember, type Plan, type Scene } from "./planner";
 import { castIndex } from "./state";
 import { ensureDir, log, pool, Spend, writeJson } from "./util";
 import { VIDEO_MODEL_RULES } from "./rules";
+import { chooseShots, coversFor, phrasesOf, readLips, wrongVoices, type Cover } from "./speakers";
 
 export class BudgetError extends Error {}
 /** Run a paid generation: budget check first, cost recorded only when Google delivered. */
@@ -27,7 +30,9 @@ export class HoldError extends Error {}
 
 type SceneResult = {
   key: string; clip: string; dur: number; words: Word[]; spans: LineSpan[]; cuts: number[]; attempts: number;
-  interactionIds: string[]; qa: { audio: string; visual: string };
+  interactionIds: string[]; qa: { audio: string; visual: string; speakers?: string };
+  /** Stretches of the take to hide because the wrong person mouths the words. */
+  covers?: Cover[];
 };
 
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -35,6 +40,7 @@ const RESTAGE_SCHEMA = obj({ setting: { type: "string" }, camera: { type: "strin
 const VISUAL_SCHEMA = obj({ ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, prompt_fix: { type: "string" } });
 
 const describe = (c: CastMember) => `${c.name} (${c.kind === "child" ? `a ${c.age}-year-old ${c.gender === "male" ? "boy" : "girl"}` : `${c.age}-year-old ${c.gender === "male" ? "man" : "woman"}`}; ${c.look})`;
+const TAKE_TURNS = "They take turns: only the person who is speaking moves their lips, and the others listen with their mouths closed.";
 const CLEAN = "Raw, unedited footage: the picture is completely clean, with nothing written or overlaid on it at any moment.";
 
 export type ProduceOptions = {
@@ -118,18 +124,30 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend, o
   const order = [...plan.scenes].sort((a, b) => Number(a.kind === "broll") - Number(b.kind === "broll"));
   await pool(order, 3, async (sc) => {
     const cache = `${qaDir}/${sc.key}.result.json`;
+    let approved: string | undefined;
     if (existsSync(cache)) {
       const r = JSON.parse(readFileSync(cache, "utf8")) as SceneResult;
-      if (existsSync(r.clip)) { log(`  ${sc.key}: reusing the take that already passed`); sceneResults.set(sc.key, r); return; }
+      // A take approved before the speaker check existed only gets that check (its picture isn't judged twice: the
+      // reviewer can change its mind on the same frames, and that would pay for a new take).
+      if (existsSync(r.clip) && (sc.kind === "broll" || r.qa.speakers)) { log(`  ${sc.key}: reusing the take that already passed`); sceneResults.set(sc.key, r); return; }
+      if (existsSync(r.clip)) approved = r.clip;
     }
-    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, billed, spend, { ...opts, who });
+    const r = await makeScene(sc, plan, cast, portraits, gen, qaDir, billed, spend, { ...opts, who }, approved);
     writeJson(cache, r);
     sceneResults.set(sc.key, r);
   });
 
+  const uncovered = [...sceneResults.values()].flatMap((r) => (r.covers ?? []).filter((c) => !c.src && c.scene === undefined).map((c) => ({ r, c })));
+  if (uncovered.length) {
+    const shots = brollShots(plan);
+    const usd = await chooseShots(uncovered.map((x) => x.c), shots, plan.logline);
+    spend.add("claude cover shots", usd);
+    for (const { r, c } of uncovered) { writeJson(`${qaDir}/${r.key}.result.json`, r); log(`  ${r.key}: «${c.text}» will be covered with "${shots.find((s) => s.scene === c.scene && s.shot === c.shot)?.text.slice(0, 80)}"`); }
+  }
+
   // ── 3. edit ───────────────────────────────────────────────────────────────
   const audioParts: AudioPart[] = [];
-  const videoParts: { src: string; t0: number; frames: number; still?: string }[] = [];
+  const videoParts: { src: string; t0: number; frames: number; still?: string; crop?: Cover["crop"] }[] = [];
   const gainFor = new Map<string, number>();
   const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
   const voiceGain = async (src: string, t0: number, t1: number, target: number) => {
@@ -184,7 +202,22 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend, o
       const g = await voiceGain(r.clip, Math.max(0, r.spans[0].start - 0.1), r.spans.at(-1)!.end + 0.1, -20);
       audioParts.push({ src: r.clip, t0: a, frames, gainDb: g });
       if (b.cover_scene) pictureFrom(b.cover_scene, b.cover_shot, frames);
-      else videoParts.push({ src: r.clip, t0: a, frames });
+      else {
+        // The take's own picture, except where the wrong person mouths the words.
+        let f = 0;
+        const upTo = (t: number) => Math.max(f, Math.min(frames, Math.round((t - a) * FPS)));
+        for (const c of r.covers ?? []) {
+          let from = upTo(c.t0), to = upTo(c.t1);
+          if (to <= from) continue;
+          if (from - f < 8) from = f; // no flashes of the take before or after the insert
+          if (frames - to < 8) to = frames;
+          if (from > f) videoParts.push({ src: r.clip, t0: a + f / FPS, frames: from - f });
+          if (c.src) videoParts.push({ src: c.src, t0: (c.at ?? 0) + (a + from / FPS - c.t0), frames: to - from, crop: c.crop });
+          else pictureFrom(c.scene!, c.shot!, to - from);
+          f = to;
+        }
+        if (f < frames) videoParts.push({ src: r.clip, t0: a + f / FPS, frames: frames - f });
+      }
     } else if (b.type === "picture") {
       const sh = b.shots[0];
       const r = sceneResults.get(sh.scene)!;
@@ -228,7 +261,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend, o
   for (let i = 0; i < videoParts.length; i++) {
     const p = videoParts[i];
     const f = `${out}/seg_${String(i).padStart(3, "0")}.mp4`;
-    await videoSegment(p.still ?? p.src, p.still ? 0 : p.t0, p.frames, f);
+    await videoSegment(p.still ?? p.src, p.still ? 0 : p.t0, p.frames, f, p.crop);
     segs.push(f);
   }
   const final = `${folder}/${plan.slug}.mp4`;
@@ -267,7 +300,7 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend, o
 
 async function makeScene(
   scene: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
-  billed: Billed, spend: Spend, opts: ProduceOptions,
+  billed: Billed, spend: Spend, opts: ProduceOptions, approved?: string,
 ): Promise<SceneResult> {
   let sc = scene; // restaged after a refusal; the spoken lines never change
   const who = opts.who ?? "a licensed insurance agent";
@@ -283,12 +316,16 @@ async function makeScene(
   // when the last line was cut off by the end of the clip, the next try gets two more seconds.
   let carryBase: { path: string; interactionId: string } | null = null;
   let baseBoost = 0, extBoost = 0;
+  const canCover = brollShots(plan).length > 0;
+  const opens = plan.edit.find((b) => b.type === "line");
+  let wrongMouth: SceneResult | null = null; // a good take except for who mouths some words: the last resort
   const readId = (p: string) => (existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as { id?: string }).id : undefined);
   // Takes already paid for (an earlier run of this episode) are judged again first; only new generations count.
   for (let attempt = 1; generated < 3 && attempt <= 12; attempt++) {
     const name = `${sc.key}_t${attempt}`;
     const prior = sc.extension.used ? `${gen}/${name}_ext.mp4` : `${gen}/${name}.mp4`;
     const reuse = existsSync(prior);
+    if (approved && existsSync(approved) && reuse && prior !== approved) continue; // the approved take is judged first
     let clip: string, ids: string[] = [], dur: number;
     try {
       if (reuse) {
@@ -329,7 +366,7 @@ async function makeScene(
       if (sc.extension.used) {
         const extSec = Math.min(10, sc.extension.duration + extBoost);
         const ext = `Extend this video. Continue the same single shot seamlessly with no cut: the same people, place, light and voices. ${sc.extension.action} ` +
-          linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.`;
+          (people.length > 1 ? `${TAKE_TURNS} ` : "") + linesText(sc.extension.lines, cast) + ` ${CLEAN} Audio: only their voices and ${sc.ambience}; no music.${fix ? ` Important: ${fix}` : ""}`;
         const r2 = await billed(`omni ${name}_ext`, OMNI_USD_PER_SEC["1080p"] * extSec, () => omniGenerate({ name: `${name}_ext`, prompt: ext, duration: extSec, previous: r1.interactionId, resolution: "1080p" }, gen));
         clip = r2.path; ids.push(r2.interactionId);
       }
@@ -382,11 +419,12 @@ async function makeScene(
       }
     }
     // picture check
+    if (clip !== approved) {
     const times = Array.from({ length: 8 }, (_, i) => (dur * (i + 0.5)) / 8);
     const sheet = await contactSheet(clip, times, `${qaDir}/${name}_sheet.jpg`, 4, 260);
     const refBlocks = adults.flatMap((c) => [{ type: "text" as const, text: `Reference for ${c.name}:` }, imageBlock(portraits.get(c.key)!)]);
     const v = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for ${who}. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who doesn't look like the same actor as their reference (compare apparent age, hair color and how gray it is, face shape and skin tone: a viewer must believe it is the same person across the whole episode) or who turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works.${propText ? ` This writing belongs in the scene and is allowed as long as it is spelled right and looks real: ${propText}.` : ""} If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
+      `You check one AI-generated video scene (8 frames in time order) before it is edited into a short film for ${who}. Fail it only for problems a viewer would notice as wrong: any visible text, captions, subtitles, watermark, logo or readable screen; deformed faces, hands or bodies; an extra or missing person; a person who doesn't look like the same actor as their reference (compare apparent age, hair color and how gray it is, face shape and skin tone: a viewer must believe it is the same person across the whole episode; dim or warm light makes gray hair look darker, and more or less gray at the temples is never a reason to fail by itself: fail only when the face reads as another person or as clearly another decade of life) or who turns into someone else; a person teleporting or appearing somewhere impossible; a child shown in an inappropriate way; glitches or melting; a place that is clearly not the one described. Do NOT fail for camera moves or framing that differ from the description, lighting or time of day, a small action or prop that is missing, or wardrobe details: the story still works.${propText ? ` This writing belongs in the scene and is allowed as long as it is spelled right and looks real: ${propText}.` : ""} If it fails, prompt_fix is one sentence telling the video model what to do differently.`,
       VISUAL_SCHEMA,
       [{ type: "text", text: `Scene description: ${sc.setting}. ${sc.camera}. People: ${people.map(describe).join("; ") || "none"}. Action: ${sc.action}${sc.extension.used ? ` Then the same shot continues: ${sc.extension.action}` : ""}${sc.kind === "broll" ? ` Shots: ${sc.shots.join(" | ")}` : ""}` }, ...refBlocks, { type: "text", text: "Frames:" }, imageBlock(sheet)],
       "low");
@@ -397,11 +435,54 @@ async function makeScene(
       log(`  ${name}: ${lastProblem}`);
       continue;
     }
+    }
+    // who is speaking? (the voice, and then the lips)
+    const extensionOnly = (bad: number[]) => (sc.extension.used && bad.every((i) => i >= sc.lines.length) && ids[0] && existsSync(`${gen}/${name}.mp4`) ? { path: `${gen}/${name}.mp4`, interactionId: ids[0] } : null);
+    let covers: Cover[] = [], speakersNote = "one person";
+    if (lines.length) {
+      const voices = wrongVoices(clip, spans, lines.map((l) => cast.get(l.speaker)!));
+      if (voices.length) {
+        lastProblem = `wrong voice: ${voices.map((v) => v.note).join("; ")}`;
+        carryBase = extensionOnly(voices.map((v) => v.line));
+        fix = `Each character speaks only in their own voice: ${[...new Set(voices.map((v) => lines[v.line].speaker))].map((k) => { const c = cast.get(k)!; return `${c.name} has ${c.voice}`; }).join("; ")}.`;
+        log(`  ${name}: ${lastProblem}`);
+        continue;
+      }
+      if (people.length > 1) {
+        const { readings, usd } = await readLips(clip, phrasesOf(spans, words), people, `${qaDir}/${name}`);
+        spend.add(`claude lips ${name}`, usd);
+        const found = coversFor(readings, (i) => lines[i].speaker, dur);
+        covers = found.covers;
+        const hidden = covers.reduce((n, c) => n + c.t1 - c.t0, 0);
+        // Hiding a phrase is free; hiding most of a scene, or the first words of the video, is not a fix.
+        const opening = opens?.scene === sc.key && covers.some((c) => c.t0 < spans[opens.line].start + 2);
+        if (covers.length) log(`  ${name}: the wrong person mouths ${covers.map((c) => `«${c.text}»`).join(", ")}`);
+        if (covers.length && found.sure && (!canCover || opening || hidden > 4.5)) {
+          lastProblem = `the wrong person's lips move on ${covers.map((c) => `«${c.text}»`).join(", ")}`;
+          const names = [...new Set(readings.filter((r) => r.talking.length && !r.talking.includes(lines[r.line].speaker)).map((r) => `when ${cast.get(lines[r.line].speaker)!.name} says "${r.text}", only ${cast.get(lines[r.line].speaker)!.name}'s lips move and everyone else listens with a closed mouth`))];
+          fix = `${names.join("; ")}.`;
+          if (canCover && hidden <= 9 && (!wrongMouth || hidden < wrongMouth.covers!.reduce((n, c) => n + c.t1 - c.t0, 0))) {
+            wrongMouth = { key: sc.key, clip, dur, words, spans, cuts: [], attempts: attempt, interactionIds: ids, covers, qa: { audio: audioNote, visual: "ok", speakers: `covered: ${covers.map((c) => `«${c.text}»`).join(", ")}` } };
+          }
+          carryBase = extensionOnly(readings.filter((r) => r.talking.length && !r.talking.includes(lines[r.line].speaker)).map((r) => r.line));
+          continue;
+        }
+        // Only doubtful readings get here in these cases: not worth a new take, nor hiding the first words.
+        if (!canCover || opening || hidden > 4.5) covers = [];
+        speakersNote = covers.length ? `covered: ${covers.map((c) => `«${c.text}»`).join(", ")}` : "ok";
+      }
+    }
     const cuts = sc.kind === "broll" ? await sceneCuts(clip) : [];
     log(`  ${name}: ok (${dur.toFixed(1)}s${lines.length ? `, lines ${audioNote}` : ""}${cuts.length ? `, ${cuts.length} cuts` : ""})`);
-    return { key: sc.key, clip, dur, words, spans, cuts, attempts: attempt, interactionIds: ids, qa: { audio: audioNote, visual: "ok" } };
+    return { key: sc.key, clip, dur, words, spans, cuts, attempts: attempt, interactionIds: ids, covers, qa: { audio: audioNote, visual: "ok", speakers: speakersNote } };
   }
+  if (wrongMouth) { log(`  ${sc.key}: using take ${wrongMouth.attempts} with those phrases covered`); return wrongMouth; }
   throw new HoldError(`scene ${sc.key} failed 3 times: ${lastProblem}`);
+}
+
+/** Every wordless shot of the episode, usable as an insert. */
+function brollShots(plan: Plan): { scene: string; shot: number; text: string }[] {
+  return plan.scenes.filter((s) => s.kind === "broll").flatMap((s) => s.shots.map((text, shot) => ({ scene: s.key, shot, text })));
 }
 
 function linesText(lines: Scene["lines"], cast: Map<string, CastMember>): string {
@@ -425,7 +506,8 @@ function scenePrompt(sc: Scene, people: CastMember[], cast: Map<string, CastMemb
   }
   const voices = [...new Set(lines.map((l) => cast.get(l.speaker)?.name ?? l.speaker))].join(" and ");
   return `${preamble} New scene, vertical 9:16, cinematic and natural, ${sc.camera}. ${sc.setting}. In the scene: ${people.map(describe).join("; ")}. ${sc.action} ` +
-    `${linesText(lines, cast)} Faces clearly visible and well lit. ${clean} Audio: only ${voices}'s voice${lines.length > 1 ? "s" : ""} and ${sc.ambience}; no music.`.trim();
+    (people.length > 1 ? `${TAKE_TURNS} ` : "") +
+    `The first words are spoken within the first second, with no silent lead-in. ${linesText(lines, cast)} Faces clearly visible and well lit. ${clean} Audio: only ${voices}'s voice${lines.length > 1 ? "s" : ""} and ${sc.ambience}; no music.`.trim();
 }
 
 function toSrt(words: Word[], maxChars = 34): string {
