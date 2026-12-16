@@ -66,7 +66,18 @@ export async function setCommentStatus(id: string, status: CommentStatus): Promi
 }
 
 export type InboxFilter = { estado: "pendientes" | "todos"; red?: string; origen?: string };
-export async function loadInbox(f: InboxFilter): Promise<{ rows: CommentRow[]; waiting: { platform: string; source: string; n: number }[]; sources: SourceRow[] }> {
+/** An answer already public under a comment, wherever it was written; `auto` = the CRM's, not Isaac's. */
+export type Answer = { body: string; at: Date; auto: boolean };
+
+async function answersTo(rows: CommentRow[]): Promise<Record<string, Answer[]>> {
+  const asked = new Map(rows.filter((r) => !r.ours).map((r) => [r.id, r.commentedAt.getTime()])), out: Record<string, Answer[]> = {};
+  if (!asked.size) return out;
+  for (const r of await db.select().from(socialComments).where(and(eq(socialComments.ours, true), inArray(socialComments.parentKey, [...asked.keys()]))).orderBy(socialComments.commentedAt))
+    (out[r.parentKey!] ??= []).push({ body: r.body, at: r.commentedAt, auto: r.commentedAt.getTime() - asked.get(r.parentKey!)! <= AUTO_REPLY_MS });
+  return out;
+}
+
+export async function loadInbox(f: InboxFilter): Promise<{ rows: CommentRow[]; answers: Record<string, Answer[]>; waiting: { platform: string; source: string; n: number }[]; sources: SourceRow[] }> {
   const [rows, waiting, sources] = await Promise.all([
     db.select().from(socialComments).where(and(
       f.estado === "pendientes" ? and(eq(socialComments.status, "new"), eq(socialComments.ours, false)) : undefined,
@@ -75,7 +86,7 @@ export async function loadInbox(f: InboxFilter): Promise<{ rows: CommentRow[]; w
     db.select({ platform: socialComments.platform, source: socialComments.source, n: sql<number>`count(*)::int` }).from(socialComments).where(and(eq(socialComments.status, "new"), eq(socialComments.ours, false))).groupBy(socialComments.platform, socialComments.source),
     db.select().from(socialCommentSources),
   ]);
-  return { rows, waiting, sources };
+  return { rows, answers: await answersTo(rows), waiting, sources };
 }
 
 export async function getComment(id: string): Promise<CommentRow | null> {

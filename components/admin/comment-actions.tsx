@@ -13,7 +13,7 @@ export type CommentActionsApi = {
   sendToCrm: (id: string, input: { name: string; phone: string }) => Promise<Result>;
 };
 type Props = {
-  id: string; platform: CommentPlatform; network: string; author: string | null; hidden: boolean; inCrm: boolean; replied: boolean; permalink: string | null;
+  id: string; platform: CommentPlatform; network: string; author: string | null; hidden: boolean; inCrm: boolean; /** Answered from here: no second one. */ replied: boolean; /** It already has an answer of Isaac's, written anywhere. */ answered: boolean; permalink: string | null;
   api?: CommentActionsApi; /** "Ya respondí", "Ignorar"…: plain server forms. */ children: React.ReactNode;
 };
 
@@ -23,7 +23,7 @@ const FIELD = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text
 const KIND: Record<Draft["kind"], string> = { lead: "Parece un cliente interesado", question: "Pregunta", thanks: "Agradecimiento", complaint: "Queja", spam: "Parece spam", other: "Comentario" };
 const LOST = "Se cortó la conexión. Recarga la página para ver si se hizo antes de intentar otra vez.";
 
-export function CommentActions({ id, platform, network, author, hidden, inCrm, replied, permalink, api, children }: Props) {
+export function CommentActions({ id, platform, network, author, hidden, inCrm, replied, answered, permalink, api, children }: Props) {
   const [open, setOpen] = useState<"reply" | "crm" | null>(null);
   const [text, setText] = useState("");
   const [hint, setHint] = useState<{ kind: string; tip: string } | null>(null);
@@ -42,14 +42,14 @@ export function CommentActions({ id, platform, network, author, hidden, inCrm, r
     setText(r.draft.reply);
     setHint({ kind: KIND[r.draft.kind] ?? KIND.other, tip: r.draft.tip });
   });
-  const publish = () => run("publish", async () => { const r = await api!.publishReply(id, text); setDone(r); if (r.ok) setOpen(null); });
+  const publish = () => answered && !window.confirm(`Este comentario ya tiene una respuesta tuya en ${network}. ¿Publicar otra?`) ? undefined : run("publish", async () => { const r = await api!.publishReply(id, text); setDone(r); if (r.ok) setOpen(null); });
   const hide = () => { if (!hidden && !window.confirm(`¿Ocultar este comentario en ${network}? El público deja de verlo; puedes mostrarlo otra vez.`)) return; run("hide", async () => setDone(await api!.hideComment(id, !hidden))); };
   const crm = () => run("crm", async () => { const r = await api!.sendToCrm(id, { name, phone }); setDone(r); if (r.ok) setOpen(null); });
 
   return (
     <div className="mt-3">
       <div className="flex flex-wrap gap-2">
-        {!replied && !hidden && <button type="button" className={PRIMARY} aria-expanded={open === "reply"} onClick={() => setOpen(open === "reply" ? null : "reply")}>Responder</button>}
+        {!replied && !hidden && <button type="button" className={answered ? OUTLINE : PRIMARY} aria-expanded={open === "reply"} onClick={() => setOpen(open === "reply" ? null : "reply")}>{answered ? "Responder otra vez" : "Responder"}</button>}
         <button type="button" className={OUTLINE} aria-expanded={open === "crm"} onClick={() => setOpen(open === "crm" ? null : "crm")}>{inCrm ? "En tu CRM ✓" : "Enviar al CRM"}</button>
         {children}
         <button type="button" className={OUTLINE} disabled={busy !== null} onClick={hide}>{busy === "hide" ? "Un momento…" : hidden ? "Mostrar otra vez" : "Ocultar"}</button>

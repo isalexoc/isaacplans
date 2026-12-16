@@ -1,6 +1,6 @@
 import { Megaphone } from "lucide-react";
 import { PLATFORM_LABEL, type CommentPlatform, type SourceKey } from "@/lib/social-comments/core";
-import { REPLY_TURN_MS, type CommentRow, type InboxFilter, type SourceRow } from "@/lib/social-comments/store";
+import { REPLY_TURN_MS, type Answer, type CommentRow, type InboxFilter, type SourceRow } from "@/lib/social-comments/store";
 import { CommentActions, type CommentActionsApi } from "./comment-actions";
 import { RefreshButton, StatsButton } from "./historias-buttons";
 
@@ -27,11 +27,11 @@ function ago(d: Date, now = Date.now()): string {
 }
 
 type Props = {
-  rows: CommentRow[]; waiting: { platform: string; source: string; n: number }[]; sources: SourceRow[]; filter: InboxFilter;
+  rows: CommentRow[]; answers: Record<string, Answer[]>; waiting: { platform: string; source: string; n: number }[]; sources: SourceRow[]; filter: InboxFilter;
   changeStatus?: (fd: FormData) => Promise<void>; checkNow?: () => Promise<void>; api?: CommentActionsApi;
 };
 
-export function CommentsInbox({ rows, waiting, sources, filter, changeStatus, checkNow, api }: Props) {
+export function CommentsInbox({ rows, answers, waiting, sources, filter, changeStatus, checkNow, api }: Props) {
   const total = waiting.reduce((n, w) => n + w.n, 0), fromAds = waiting.filter((w) => w.source === "ad").reduce((n, w) => n + w.n, 0);
   const link = (next: Partial<InboxFilter>) => {
     const f = { ...filter, ...next }, p = new URLSearchParams();
@@ -95,9 +95,9 @@ export function CommentsInbox({ rows, waiting, sources, filter, changeStatus, ch
             <p className={`mt-2 flex items-start gap-1.5 text-xs ${MUTED}`}>
               {c.source === "ad" ? <><Megaphone className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>Anuncio «{c.adName}»{c.campaign ? ` · ${c.campaign}` : ""}</span></> : <span>{c.postTitle ? `En: «${c.postTitle}»` : "En una publicación"}</span>}
             </p>
-            {c.replyText && c.status === "answered" && <p className={`mt-2 border-l-2 border-[#00B4D8] pl-3 text-sm ${MUTED}`}>Respondiste: {c.replyText}</p>}
+            {(answers[c.id] ?? []).map((a, i) => <p key={i} className={`mt-2 break-words border-l-2 pl-3 text-sm ${MUTED} ${a.auto ? "border-slate-300 dark:border-slate-600" : "border-[#00B4D8]"}`}><strong className={STRONG}>{a.auto ? "Respuesta automática" : "Ya respondiste"}</strong> ({ago(a.at)}): {a.body}</p>)}
             {!c.ours && (
-              <CommentActions id={c.id} platform={c.platform as CommentPlatform} network={PLATFORM_LABEL[c.platform as SourceKey]} author={c.author} hidden={c.hidden} inCrm={!!c.contactId} replied={!!c.replyAt && (c.status === "answered" || Date.now() - c.replyAt.getTime() < REPLY_TURN_MS)} permalink={c.permalink} api={api}>
+              <CommentActions id={c.id} platform={c.platform as CommentPlatform} network={PLATFORM_LABEL[c.platform as SourceKey]} author={c.author} hidden={c.hidden} inCrm={!!c.contactId} answered={(answers[c.id] ?? []).some((a) => !a.auto)} replied={!!c.replyAt && (c.status === "answered" || Date.now() - c.replyAt.getTime() < REPLY_TURN_MS)} permalink={c.permalink} api={api}>
                 {(c.status === "new" ? [["answered", "Ya respondí"], ["ignored", "Ignorar"]] : c.hidden ? [] : [["new", "Volver a pendientes"]]).map(([status, label]) => (
                   <form key={status} action={changeStatus}>
                     <input type="hidden" name="id" value={c.id} /><input type="hidden" name="status" value={status} />
