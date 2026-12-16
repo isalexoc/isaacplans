@@ -101,13 +101,13 @@ export async function GET(
       void expiresAt;
 
     } else if (platform === "threads") {
-      const { accessToken, threadsUserId } = await exchangeThreadsCode(code);
+      const { accessToken, threadsUserId, expiresAt } = await exchangeThreadsCode(code);
       await upsertConnection({
         userId,
         platform:            "threads",
         accessToken,
-        refreshToken:        null,
-        tokenExpiresAt:      null,
+        refreshToken:        null, // renewed with itself: lib/social-publishing/threads-renewal.ts
+        tokenExpiresAt:      expiresAt,
         platformUserId:      threadsUserId,
         platformAccountName: threadsUserId,
         platformMetadata:    { threadsUserId },

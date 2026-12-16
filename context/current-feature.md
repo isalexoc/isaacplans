@@ -62,8 +62,8 @@ the `isaacplans-credits` worktree). Isaac's ask (2026-12-15): views and relevant
 `/es/admin/historias`, plus a Top 10 of the series by views and popularity. Daily cron + "Actualizar números" button →
 `historias_metrics` (a row per episode, platform and day, so growth shows too); ranking by popularity (views + 5/like +
 10/comment + 15/save + 20/share), by views, or per day on air; totals by platform, and which topics and formats do best.
-**Needs Isaac**: statistics permissions for Instagram, TikTok and Threads (today: YouTube complete, Facebook views and
-likes, Instagram likes and comments).
+Statistics granted 2026-12-16 for Instagram, Facebook and Threads; TikTok stays publish-only (Isaac's decision: its
+statistics need an app review). Threads renews itself weekly since then (`feature/threads-auto-renewal`).
 
 In progress: **Historias IUL daily engine** (branch `feature/historias-daily`, no migration, worked in the
 `isaacplans-historias` worktree, which is also where Task Scheduler runs it). Isaac's ask (2026-12-13): a new story

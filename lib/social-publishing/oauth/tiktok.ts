@@ -9,13 +9,12 @@ export function generatePkce(): { codeVerifier: string; codeChallenge: string } 
   return { codeVerifier, codeChallenge };
 }
 
-/** `stats` adds views and reactions (see buildMetaAuthUrl). */
-export function buildTikTokAuthUrl(state: string, codeChallenge: string, stats = false): string {
+export function buildTikTokAuthUrl(state: string, codeChallenge: string): string {
   const params = new URLSearchParams({
     client_key:             process.env.TIKTOK_CLIENT_KEY!,
     redirect_uri:           process.env.TIKTOK_REDIRECT_URI!,
     response_type:          "code",
-    scope:                  "user.info.basic,video.upload,video.publish" + (stats ? ",video.list" : ""),
+    scope:                  "user.info.basic,video.upload,video.publish",
     state,
     code_challenge:         codeChallenge,
     code_challenge_method:  "S256",
