@@ -1,6 +1,6 @@
 /** Offline checks of the comments inbox: `pnpm test:social-comments`. Shapes follow each platform's API reference. */
 import assert from "node:assert/strict";
-import { commentMessage, digestMessage, instagramHidesAuthors, newComments, parseFacebookPost, parseInstagramMedia, parseThreadsConversation, parseYouTubeThreads, shouldAnnounce, statusOf } from "@/lib/social-comments/core";
+import { answeredByIsaac, commentMessage, digestMessage, instagramHidesAuthors, newComments, parseFacebookPost, parseInstagramMedia, parseThreadsConversation, parseYouTubeThreads, shouldAnnounce, statusOf } from "@/lib/social-comments/core";
 
 const NOW = new Date("2026-12-16T18:00:00Z");
 const PAGE = "740379679152872", AD = { adName: "Ad3 | Video | Precio 29.95", campaign: "Legal Shield | Video Call" };
@@ -42,6 +42,13 @@ assert.equal(newComments([{ ...fb[0], commentedAt: new Date("nonsense") }], new 
 assert.equal(shouldAnnounce(fb[0], NOW), true);
 assert.equal(shouldAnnounce(fb[1], NOW), false, "never announces Isaac's own replies");
 assert.equal(shouldAnnounce({ ours: false, commentedAt: new Date("2026-12-10T00:00:00Z") }, NOW), false, "the first run is silent about old ones");
+
+// Real gaps seen on 2026-12-16: the CRM answers in 40 seconds, Isaac in hours.
+const at = (s: string) => new Date(s);
+const asked = { key: "instagram:a", ours: false, parentKey: null, commentedAt: at("2026-12-14T10:00:00Z") };
+assert.deepEqual([...answeredByIsaac([asked, { key: "instagram:r", ours: true, parentKey: "instagram:a", commentedAt: at("2026-12-14T10:00:40Z") }])], [], "an automatic reply leaves it waiting");
+assert.deepEqual([...answeredByIsaac([asked, { key: "instagram:r", ours: true, parentKey: "instagram:a", commentedAt: at("2026-12-14T15:00:00Z") }])], ["instagram:a"]);
+assert.deepEqual([...answeredByIsaac([asked, { key: "instagram:r", ours: false, parentKey: "instagram:a", commentedAt: at("2026-12-14T15:00:00Z") }])], [], "someone else's reply isn't Isaac's");
 
 // The real errors seen on 2026-12-16.
 assert.equal(statusOf({ code: 10, message: "(#10) This endpoint requires the 'pages_read_user_content' permission" }).status, "no_permission");

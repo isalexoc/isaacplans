@@ -1,8 +1,8 @@
 /** The comments inbox in the database. */
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { socialComments, socialCommentSources, socialPlatformConnections } from "@/lib/db/schema";
-import { MAX_AGE_DAYS, shouldAnnounce, type CommentPlatform, type FoundComment, type SourceKey, type SourceStatus } from "./core";
+import { answeredByIsaac, AUTO_REPLY_MS, MAX_AGE_DAYS, shouldAnnounce, type CommentPlatform, type FoundComment, type SourceKey, type SourceStatus } from "./core";
 import type { Creds } from "./sources";
 
 export type CommentRow = typeof socialComments.$inferSelect;
@@ -32,19 +32,23 @@ export async function loadSnapshot(): Promise<Snapshot> {
   return { creds, known: known.map((k) => k.id), sources: Object.fromEntries(sources.map((s) => [s.source, { status: s.status as SourceStatus, checkedAt: s.checkedAt.toISOString() }])) };
 }
 
-/** Save what is new. Isaac's own replies (from the phone, for example) mark the comment they answer as answered. */
+/** Save what is new. Isaac's own replies (from the phone, for example) mark the comment they answer as answered; automatic ones don't. */
 export async function saveComments(list: FoundComment[]): Promise<number> {
   let saved = 0;
+  const done = answeredByIsaac(list);
   for (let i = 0; i < list.length; i += 100) {
     const rows = await db.insert(socialComments).values(list.slice(i, i + 100).map((c) => ({
       id: c.key, platform: c.platform, externalId: c.externalId, postId: c.postId, parentKey: c.parentKey, author: c.author?.slice(0, 200) ?? null, authorId: c.authorId,
       body: c.body.slice(0, 5000), ours: c.ours, source: c.source, adName: c.adName, campaign: c.campaign, postTitle: c.postTitle, permalink: c.permalink,
-      status: c.ours ? "answered" : "new", notify: shouldAnnounce(c) ? "pending" : "none", commentedAt: c.commentedAt,
+      status: c.ours || done.has(c.key) ? "answered" : "new", notify: shouldAnnounce(c) && !done.has(c.key) ? "pending" : "none", commentedAt: c.commentedAt,
     }))).onConflictDoNothing().returning({ id: socialComments.id });
     saved += rows.length;
   }
-  const answered = [...new Set(list.filter((c) => c.ours && c.parentKey).map((c) => c.parentKey!))];
-  if (answered.length) await db.update(socialComments).set({ status: "answered", updatedAt: new Date() }).where(and(inArray(socialComments.id, answered), eq(socialComments.status, "new"), eq(socialComments.ours, false)));
+  // A reply to a comment saved on an earlier run.
+  for (const r of list) if (r.ours && r.parentKey && !done.has(r.parentKey)) {
+    await db.update(socialComments).set({ status: "answered", updatedAt: new Date() })
+      .where(and(eq(socialComments.id, r.parentKey), eq(socialComments.status, "new"), eq(socialComments.ours, false), lt(socialComments.commentedAt, new Date(r.commentedAt.getTime() - AUTO_REPLY_MS))));
+  }
   return saved;
 }
 
