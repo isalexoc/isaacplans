@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { getIsAdmin } from "@/lib/auth/admin";
 import { addLedgerEntry, setPaused } from "@/lib/historias/store";
+import { collectMetrics } from "@/lib/historias/metrics";
 
 async function adminName(): Promise<string | null> {
   const { userId } = await auth();
@@ -17,6 +18,13 @@ export async function togglePause(formData: FormData): Promise<void> {
   const who = await adminName();
   if (!who) return;
   await setPaused(formData.get("paused") === "true", who);
+  revalidatePath("/[locale]/admin/historias", "page");
+}
+
+/** Ask every platform for the latest numbers now (the daily job does it at 6 AM New York time in winter). */
+export async function refreshMetrics(): Promise<void> {
+  if (!(await adminName())) return;
+  await collectMetrics();
   revalidatePath("/[locale]/admin/historias", "page");
 }
 

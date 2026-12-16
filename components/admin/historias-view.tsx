@@ -1,4 +1,8 @@
+import { Fragment } from "react";
 import type { SeriesProjection, ProviderRunway } from "@/lib/historias/projection";
+import type { MetricRow } from "@/lib/historias/metrics";
+import { rankEpisodes, type RankBy } from "@/lib/historias/ranking";
+import { PlatformTiles, ResultsSection } from "./historias-metrics";
 import type { LastRun, LedgerEntry, PlatformResult } from "@/lib/historias/store";
 
 type Control = { paused: boolean; pausedAt: Date | null; pausedBy: string | null; lastRun: LastRun | null };
@@ -6,6 +10,9 @@ type Props = {
   projection: SeriesProjection;
   control: Control;
   ledger: LedgerEntry[];
+  metrics: { latest: MetricRow[]; previous: MetricRow[] };
+  rankBy?: RankBy;
+  refreshMetrics?: () => Promise<void>;
   togglePause?: (fd: FormData) => Promise<void>;
   recordCredit?: (fd: FormData) => Promise<void>;
 };
@@ -34,7 +41,6 @@ const RUNWAY: Record<ProviderRunway["status"], { label: string; ring: string; ch
   empty: { label: "Sin saldo", ring: "border-red-300 dark:border-red-500/45", chip: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300" },
   unknown: { label: "Registra tu saldo", ring: "border-slate-200 dark:border-slate-700/60", chip: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300" },
 };
-const PLATFORMS: [string, string][] = [["tiktok", "TikTok"], ["instagram", "Instagram"], ["facebook", "Facebook"], ["youtube", "YouTube"], ["threads", "Threads"], ["google_business", "Google"]];
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -81,8 +87,10 @@ function RunwayCard({ r }: { r: ProviderRunway }) {
 }
 
 /** The Historias IUL dashboard body (server-rendered; the two forms post to server actions). */
-export function HistoriasView({ projection: p, control, ledger, togglePause, recordCredit }: Props) {
+export function HistoriasView({ projection: p, control, ledger, metrics, rankBy = "puntos", togglePause, recordCredit, refreshMetrics }: Props) {
   const today = todayNY();
+  const ranked = rankEpisodes(p.episodes, metrics.latest, metrics.previous, today, rankBy);
+  const byId = new Map(ranked.map((r) => [r.id, r]));
   const upcoming = p.episodes.filter((e) => e.status === "ready" && (e.airDate ?? "") >= today).sort((a, b) => (a.airDate ?? "").localeCompare(b.airDate ?? ""));
   const next = upcoming[0];
   const producing = p.episodes.find((e) => e.status === "producing");
@@ -130,6 +138,8 @@ export function HistoriasView({ projection: p, control, ledger, togglePause, rec
         <Stat label="Proyección" value={money(p.next30Usd)} sub={`próximos 30 días · ${money(p.next7Usd)} en 7`} />
       </div>
 
+      <ResultsSection ranked={ranked} rankBy={rankBy} latest={metrics.latest} previous={metrics.previous} refreshMetrics={refreshMetrics} />
+
       <h2 className={`mt-10 text-lg font-semibold ${STRONG}`}>¿Alcanzan los créditos?</h2>
       <p className={`mt-1 text-sm ${MUTED}`}>Gemini y Claude no dan su saldo por API. Cuando recargues o mires tu saldo, regístralo aquí; el panel resta lo que gasta cada episodio y te avisa por Telegram antes de que se acabe. ElevenLabs y Cloudinary se ven en <a className="underline" href="/es/admin/ai-credits">Créditos de IA</a>.</p>
       <div className="mt-4 grid gap-5 md:grid-cols-2">
@@ -175,15 +185,17 @@ export function HistoriasView({ projection: p, control, ledger, togglePause, rec
       <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/70">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900 dark:text-slate-400">
-            <tr><th className="px-4 py-3">#</th><th className="px-4 py-3">Historia</th><th className="px-4 py-3">Estado</th><th className="px-4 py-3">Sale</th><th className="px-4 py-3">Costo</th><th className="px-4 py-3">Dónde</th></tr>
+            <tr><th className="px-4 py-3">#</th><th className="px-4 py-3">Historia</th><th className="px-4 py-3">Estado</th><th className="px-4 py-3">Sale</th><th className="px-4 py-3">Costo</th><th className="px-4 py-3">Resultado</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900/40">
             {p.episodes.map((e) => {
               const st = STATUS[e.status] ?? { label: e.status, cls: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300" };
               const res = (e.results ?? {}) as Record<string, PlatformResult>;
               const c = e.costByProvider;
+              const pop = byId.get(e.id);
               return (
-                <tr key={e.id} className="align-top">
+                <Fragment key={e.id}>
+                <tr className="align-top">
                   <td className={`px-4 py-3 font-semibold ${STRONG}`}>{String(e.number).padStart(2, "0")}</td>
                   <td className="px-4 py-3">
                     <p className={`font-medium ${STRONG}`}>{e.title}</p>
@@ -198,14 +210,15 @@ export function HistoriasView({ projection: p, control, ledger, togglePause, rec
                     {c && <p className={`text-xs ${MUTED}`}>Gemini {money(c.gemini)} · Claude {money(c.anthropic)}</p>}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-x-3 gap-y-1">
-                      {e.videoUrl && <a className="text-[#0077B6] underline dark:text-sky-400" href={e.videoUrl} target="_blank" rel="noopener noreferrer">Video</a>}
-                      {PLATFORMS.filter(([k]) => res[k]).map(([k, name]) => res[k].status === "published"
-                        ? (res[k].permalink ? <a key={k} className="text-[#0077B6] underline dark:text-sky-400" href={res[k].permalink} target="_blank" rel="noopener noreferrer">{name}</a> : <span key={k} className={MUTED}>{name} ✓</span>)
-                        : <span key={k} className="text-red-700 dark:text-red-300" title={res[k].error}>{name} ✗</span>)}
-                    </div>
+                    {pop && <p className={`font-semibold tabular-nums ${STRONG}`}>{pop.counts.views.toLocaleString("es-US")} vistas</p>}
+                    {pop && <p className={`text-xs ${MUTED}`}>{pop.counts.likes} me gusta · {pop.counts.comments} coment.{pop.engagement !== null ? ` · ${pop.engagement.toFixed(1)}% reacciona` : ""}</p>}
+                    {e.videoUrl && <a className="text-sm text-[#0077B6] underline dark:text-sky-400" href={e.videoUrl} target="_blank" rel="noopener noreferrer">Ver video</a>}
                   </td>
                 </tr>
+                {Object.keys(res).length > 0 && (
+                  <tr className="!border-t-0"><td /><td colSpan={5} className="px-4 pb-4"><PlatformTiles episodeId={e.id} results={res} latest={metrics.latest} previous={metrics.previous} /></td></tr>
+                )}
+                </Fragment>
               );
             })}
             {!p.episodes.length && <tr><td colSpan={6} className={`px-4 py-6 text-center ${MUTED}`}>La computadora todavía no ha reportado episodios.</td></tr>}
@@ -214,7 +227,7 @@ export function HistoriasView({ projection: p, control, ledger, togglePause, rec
       </div>
 
       <p className={`mt-8 text-xs ${MUTED}`}>
-        {last ? `Último reporte de la computadora: ${last.cmd} · ${when(last.endedAt ?? last.startedAt)}${last.ok === false ? " (con error)" : ""}. ` : ""}
+        {last ? `Último reporte de la computadora: ${last.cmd} · ${when(last.endedAt ?? last.startedAt)}${last.ok === false ? " (con error)" : ""} — ` : ""}
         «Pausar» detiene la producción y las publicaciones desde la siguiente ejecución; un episodio que ya se está haciendo termina. Los costos de Claude solo cuentan esta serie (el AI Setter también usa Claude).
       </p>
     </main>

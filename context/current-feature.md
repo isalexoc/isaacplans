@@ -57,6 +57,14 @@ listening; an IUL sale can run 2 hours and it must work every time whatever it c
   written, merged to main and pushed. **Still needs**: a real call with Kixie to confirm Entire Screen + system audio
   carries the client; IUL answers for the four uncovered objection kinds; decision on a Claude meaning-based matcher.
 
+In progress: **Historias IUL numbers and Top 10** (branch `feature/historias-metrics`, migration 0052 applied, worked in
+the `isaacplans-credits` worktree). Isaac's ask (2026-12-15): views and relevant numbers of every post next to its link on
+`/es/admin/historias`, plus a Top 10 of the series by views and popularity. Daily cron + "Actualizar números" button →
+`historias_metrics` (a row per episode, platform and day, so growth shows too); ranking by popularity (views + 5/like +
+10/comment + 15/save + 20/share), by views, or per day on air; totals by platform, and which topics and formats do best.
+**Needs Isaac**: statistics permissions for Instagram, TikTok and Threads (today: YouTube complete, Facebook views and
+likes, Instagram likes and comments).
+
 In progress: **Historias IUL daily engine** (branch `feature/historias-daily`, no migration, worked in the
 `isaacplans-historias` worktree, which is also where Task Scheduler runs it). Isaac's ask (2026-12-13): a new story
 video every day on every connected platform, best posting time, no per-episode approval. `scripts/historias/`:

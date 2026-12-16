@@ -1784,3 +1784,29 @@ export const liveListenSessions = pgTable("live_listen_sessions", {
 }, (t) => ({
   startedIdx: index("live_listen_sessions_started_idx").on(t.startedAt),
 }));
+
+/**
+ * Historias IUL: one row per episode, platform and day with what the platform reports about the post, so the
+ * dashboard can show totals, growth and the ranking. NULL = the platform doesn't share that number (or the
+ * connection lacks the permission: see `status`).
+ */
+export const historiasMetrics = pgTable("historias_metrics", {
+  id:          text("id").primaryKey(),               // "<episode>:<platform>:<day>"
+  episodeId:   text("episode_id").notNull(),
+  platform:    text("platform").notNull(),
+  day:         date("day").notNull(),                 // New York day
+  status:      text("status").notNull(),              // ok|partial|no_permission|reconnect|error
+  views:       integer("views"),
+  likes:       integer("likes"),
+  comments:    integer("comments"),
+  shares:      integer("shares"),
+  saves:       integer("saves"),
+  reach:       integer("reach"),
+  avgWatchMs:  integer("avg_watch_ms"),
+  externalId:  text("external_id"),                   // TikTok: the public video id behind the publish id
+  permalink:   text("permalink"),
+  note:        text("note"),
+  fetchedAt:   timestamp("fetched_at").defaultNow().notNull(),
+}, (t) => ({
+  episodeIdx: index("historias_metrics_episode_idx").on(t.episodeId, t.platform, t.day),
+}));
