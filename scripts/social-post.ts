@@ -87,6 +87,23 @@ async function hosted(pathOrUrl: string, kind: "video" | "image", folder: string
 
 // ─── main ────────────────────────────────────────────────────────────────────
 
+/**
+ * TikTok's access lasts 24 hours and can only be renewed with the app's production keys, which live on the site:
+ * this PC's .env has the sandbox ones, so renewing here always fails ("Refresh token is invalid or expired").
+ * Ask the site to run its renewal job and read the connection again. Never throws: the check that follows
+ * reports a connection that is still dead.
+ */
+async function renewOnSite(conn: SocialConnection): Promise<SocialConnection> {
+  if (!conn.tokenExpiresAt || conn.tokenExpiresAt.getTime() - Date.now() > 60 * 60 * 1000) return conn;
+  const site = process.env.QSTASH_TARGET_BASE_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.isaacplans.com";
+  try {
+    const r = await fetch(`${site.replace(/\/$/, "")}/api/cron/social-token-refresh`, { headers: { Authorization: `Bearer ${process.env.CRON_SECRET ?? ""}` }, signal: AbortSignal.timeout(60_000) });
+    const d = (await r.json().catch(() => ({}))) as { results?: { platform: string; success: boolean; error?: string }[] };
+    console.log(`  tiktok: access renewed by the site: HTTP ${r.status} ${(d.results ?? []).filter((x) => x.platform === "tiktok").map((x) => (x.success ? "ok" : x.error)).join(", ")}`);
+  } catch (e) { console.warn(`  tiktok: the site could not renew the access (${(e as Error).message})`); }
+  return (await getConnection(conn.userId, "tiktok")) ?? conn;
+}
+
 async function defaultUser(): Promise<string> {
   const rows = await db.select({ userId: socialPlatformConnections.userId, n: sql<number>`count(distinct ${socialPlatformConnections.platform})` })
     .from(socialPlatformConnections).where(sql`${socialPlatformConnections.status} = 'active'`)
@@ -114,7 +131,8 @@ export async function postManifest(file: string, opts: { publish?: boolean; forc
   console.log(`${publish ? "PUBLISH" : "DRY RUN"} · ${m.title} · ${targets.length} platform(s) · AI disclosure: ${ai ? "on" : "off"}`);
   const conns: Partial<Record<SocialPlatform, SocialConnection>> = {};
   for (const p of targets) {
-    const c = await getConnection(userId, p);
+    let c = await getConnection(userId, p);
+    if (c && p === "tiktok") c = await renewOnSite(c);
     if (!c) { console.log(`  ${p.padEnd(16)} NOT CONNECTED`); continue; }
     conns[p] = c;
     const prev = results[p] as Results[string] | undefined;

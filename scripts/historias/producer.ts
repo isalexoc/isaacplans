@@ -31,6 +31,7 @@ type SceneResult = {
 };
 
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const RESTAGE_SCHEMA = obj({ setting: { type: "string" }, camera: { type: "string" }, action: { type: "string" }, extension_action: { type: "string" }, deliveries: { type: "array", items: { type: "string" } }, what_changed: { type: "string" } });
 const VISUAL_SCHEMA = obj({ ok: { type: "boolean" }, problems: { type: "array", items: { type: "string" } }, prompt_fix: { type: "string" } });
 
 const describe = (c: CastMember) => `${c.name} (${c.kind === "child" ? `a ${c.age}-year-old ${c.gender === "male" ? "boy" : "girl"}` : `${c.age}-year-old ${c.gender === "male" ? "man" : "woman"}`}; ${c.look})`;
@@ -265,9 +266,10 @@ export async function produceEpisode(plan: Plan, folder: string, spend: Spend, o
 }
 
 async function makeScene(
-  sc: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
+  scene: Scene, plan: Plan, cast: Map<string, CastMember>, portraits: Map<string, string>, gen: string, qaDir: string,
   billed: Billed, spend: Spend, opts: ProduceOptions,
 ): Promise<SceneResult> {
+  let sc = scene; // restaged after a refusal; the spoken lines never change
   const who = opts.who ?? "a licensed insurance agent";
   const propText = opts.propText?.[sc.key];
   const people = sc.cast.map((k) => cast.get(k)!).filter(Boolean);
@@ -336,12 +338,21 @@ async function makeScene(
     } catch (e) {
       if (e instanceof GeminiRefusedError) {
         lastProblem = `refused by the video model's safety filter: ${e.message.slice(0, 160)}`;
-        const rw = await askOnce<{ ok: boolean; problems: string[]; prompt_fix: string }>(
-          `The video model refused a scene prompt. Suggest how to rewrite the scene's description so it passes while keeping the story beat: one sentence of concrete changes to the setting, action, ages or wording around the dialogue in prompt_fix (for example making every adult's age explicit, calmer action, no crying). Never change the spoken lines: they are checked word for word. Known triggers: ${VIDEO_MODEL_RULES}`,
-          VISUAL_SCHEMA, `Scene: ${JSON.stringify(sc)}\nRefusal: ${e.message.slice(0, 400)}`, "low");
-        spend.add("claude rewrite", rw.usd);
-        fix = rw.data.prompt_fix;
-        log(`  ${name}: refused; retrying with: ${fix}`);
+        // Rewrite the staging itself. Appending a correction left the refused description in the prompt, so the
+        // same scene was refused again (Ep05: a father listening to his daughter from a doorway, three times).
+        const rw = await askOnce<{ setting: string; camera: string; action: string; extension_action: string; deliveries: string[]; what_changed: string }>(
+          `The video model's safety filter refused a scene of a family story. Find what in the staging could genuinely look wrong out of context (an adult watching a child unseen, a child alone at night, distress, threat, someone soliciting the viewer…) and restage the scene so that it isn't there: same people, same place, same story beat, plainly described. Return the complete new setting, camera, action and extension_action (empty if the scene has no extension) and one delivery per spoken line, in order. Never disguise what the scene is and never change the spoken lines. ${VIDEO_MODEL_RULES}`,
+          RESTAGE_SCHEMA, `Scene: ${JSON.stringify(sc)}\nRefusal: ${e.message.slice(0, 400)}`, "medium");
+        spend.add("claude restage", rw.usd);
+        const d = rw.data, base = sc.lines.length;
+        sc = {
+          ...sc, setting: d.setting || sc.setting, camera: d.camera || sc.camera, action: d.action || sc.action,
+          lines: sc.lines.map((l, i) => ({ ...l, delivery: d.deliveries[i] ?? l.delivery })),
+          extension: { ...sc.extension, action: d.extension_action || sc.extension.action, lines: sc.extension.lines.map((l, i) => ({ ...l, delivery: d.deliveries[base + i] ?? l.delivery })) },
+        };
+        fix = "";
+        carryBase = null;
+        log(`  ${name}: refused; restaged: ${d.what_changed}`);
         continue;
       }
       throw e;
