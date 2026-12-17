@@ -9,12 +9,24 @@ export function generatePkce(): { codeVerifier: string; codeChallenge: string } 
   return { codeVerifier, codeChallenge };
 }
 
-export function buildTikTokAuthUrl(state: string, codeChallenge: string): string {
+/**
+ * Two TikTok apps. The live one publishes; reading view counts (video.list) needs an app review, so the numbers come from
+ * a sandbox of the same developer app with Isaac's account as its target user (TIKTOK_STATS_*). State ids of a statistics
+ * login start with STATS_STATE so the callback knows which keys finish it.
+ */
+export const STATS_STATE = "tks_";
+function keys(stats: boolean): { key: string; secret: string } {
+  const key = stats ? process.env.TIKTOK_STATS_CLIENT_KEY : process.env.TIKTOK_CLIENT_KEY, secret = stats ? process.env.TIKTOK_STATS_CLIENT_SECRET : process.env.TIKTOK_CLIENT_SECRET;
+  if (!key || !secret) throw new Error(stats ? "Faltan TIKTOK_STATS_CLIENT_KEY / TIKTOK_STATS_CLIENT_SECRET" : "Faltan las claves de TikTok");
+  return { key: key.trim(), secret: secret.trim() };
+}
+
+export function buildTikTokAuthUrl(state: string, codeChallenge: string, stats = false): string {
   const params = new URLSearchParams({
-    client_key:             process.env.TIKTOK_CLIENT_KEY!,
+    client_key:             keys(stats).key,
     redirect_uri:           process.env.TIKTOK_REDIRECT_URI!,
     response_type:          "code",
-    scope:                  "user.info.basic,video.upload,video.publish",
+    scope:                  stats ? "user.info.basic,video.list" : "user.info.basic,video.upload,video.publish",
     state,
     code_challenge:         codeChallenge,
     code_challenge_method:  "S256",
@@ -22,7 +34,7 @@ export function buildTikTokAuthUrl(state: string, codeChallenge: string): string
   return `${BASE}?${params}`;
 }
 
-export async function exchangeTikTokCode(code: string, codeVerifier: string): Promise<{
+export async function exchangeTikTokCode(code: string, codeVerifier: string, stats = false): Promise<{
   accessToken: string;
   refreshToken: string;
   openId: string;
@@ -33,8 +45,8 @@ export async function exchangeTikTokCode(code: string, codeVerifier: string): Pr
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      client_key:    process.env.TIKTOK_CLIENT_KEY!,
-      client_secret: process.env.TIKTOK_CLIENT_SECRET!,
+      client_key:    keys(stats).key,
+      client_secret: keys(stats).secret,
       redirect_uri:  process.env.TIKTOK_REDIRECT_URI!,
       code,
       grant_type:    "authorization_code",
@@ -52,7 +64,7 @@ export async function exchangeTikTokCode(code: string, codeVerifier: string): Pr
   };
 }
 
-export async function refreshTikTokToken(refreshToken: string): Promise<{
+export async function refreshTikTokToken(refreshToken: string, stats = false): Promise<{
   accessToken: string;
   refreshToken: string;
   accessExpiresAt: Date;
@@ -61,8 +73,8 @@ export async function refreshTikTokToken(refreshToken: string): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      client_key:    process.env.TIKTOK_CLIENT_KEY!,
-      client_secret: process.env.TIKTOK_CLIENT_SECRET!,
+      client_key:    keys(stats).key,
+      client_secret: keys(stats).secret,
       refresh_token: refreshToken,
       grant_type:    "refresh_token",
     }),

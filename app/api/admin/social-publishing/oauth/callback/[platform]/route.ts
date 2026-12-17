@@ -14,6 +14,7 @@ import { exchangeGoogleCode, getGbpLocation } from "@/lib/social-publishing/oaut
 import {
   exchangeTikTokCode,
   getTikTokDisplayName,
+  STATS_STATE,
 } from "@/lib/social-publishing/oauth/tiktok";
 import {
   exchangeYouTubeCode,
@@ -140,12 +141,14 @@ export async function GET(
     } else if (platform === "tiktok") {
       const codeVerifier = stateRow.codeVerifier;
       if (!codeVerifier) return errRedirect("Missing PKCE verifier");
+      // A statistics login (sandbox keys, read only) is kept apart: publishing never uses it.
+      const stats = state.startsWith(STATS_STATE);
       const { accessToken, refreshToken, openId, accessExpiresAt } =
-        await exchangeTikTokCode(code, codeVerifier);
+        await exchangeTikTokCode(code, codeVerifier, stats);
       const displayName = await getTikTokDisplayName(accessToken, openId);
       await upsertConnection({
         userId,
-        platform:            "tiktok",
+        platform:            (stats ? "tiktok_stats" : "tiktok") as SocialPlatform,
         accessToken,
         refreshToken,
         tokenExpiresAt:      accessExpiresAt,

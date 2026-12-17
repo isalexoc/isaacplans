@@ -6,7 +6,7 @@ import { socialOauthStates } from "@/lib/db/schema";
 import { buildMetaAuthUrl } from "@/lib/social-publishing/oauth/meta";
 import { buildThreadsAuthUrl } from "@/lib/social-publishing/oauth/threads";
 import { buildGoogleAuthUrl } from "@/lib/social-publishing/oauth/google";
-import { buildTikTokAuthUrl, generatePkce } from "@/lib/social-publishing/oauth/tiktok";
+import { buildTikTokAuthUrl, generatePkce, STATS_STATE } from "@/lib/social-publishing/oauth/tiktok";
 import { buildYouTubeAuthUrl } from "@/lib/social-publishing/oauth/youtube";
 
 export async function GET(
@@ -19,7 +19,7 @@ export async function GET(
   const { platform } = await params;
   const stats = req.nextUrl.searchParams.get("stats") === "1";
   const comments = req.nextUrl.searchParams.get("comments") === "1";
-  const state = nanoid(21);
+  const state = (platform === "tiktok" && stats ? STATS_STATE : "") + nanoid(21);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
   let codeVerifier: string | null = null;
@@ -34,7 +34,7 @@ export async function GET(
   } else if (platform === "tiktok") {
     const pkce = generatePkce();
     codeVerifier = pkce.codeVerifier;
-    url = buildTikTokAuthUrl(state, pkce.codeChallenge);
+    url = buildTikTokAuthUrl(state, pkce.codeChallenge, stats);
   } else if (platform === "youtube") {
     url = buildYouTubeAuthUrl(state, comments);
   } else {
