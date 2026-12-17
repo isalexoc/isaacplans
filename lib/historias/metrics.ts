@@ -6,11 +6,12 @@
  * made without statistics, so a missing permission is a normal state here ("no_permission"), never an error:
  * Instagram still gives likes and comments, YouTube and Facebook give views.
  */
-import { desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { historiasEpisodes, historiasMetrics, socialScheduledPosts } from "@/lib/db/schema";
+import { historiasEpisodes, historiasMetrics, socialPlatformConnections, socialScheduledPosts } from "@/lib/db/schema";
 import { getConnection, refreshTokenIfNeeded } from "@/lib/social-publishing/connection-manager";
-import { decryptToken } from "@/lib/social-publishing/token-crypto";
+import { decryptToken, encryptToken } from "@/lib/social-publishing/token-crypto";
+import { refreshTikTokToken } from "@/lib/social-publishing/oauth/tiktok";
 import type { FacebookMetadata, SocialConnection, SocialPlatform } from "@/lib/social-publishing/types";
 
 export type MetricStatus = "ok" | "partial" | "no_permission" | "reconnect" | "error";
@@ -20,10 +21,10 @@ export type PostMetrics = {
   reach?: number | null; avgWatchMs?: number | null; permalink?: string | null; note?: string | null;
 };
 /**
- * Google Business has no statistics per post. TikTok needs a permission (video.list) behind an app review that isn't
- * worth it for a private dashboard: it only publishes (Isaac's decision, 2026-12-16).
+ * Google Business has no statistics per post. TikTok's come from a separate read-only login ("tiktok_stats", sandbox keys:
+ * video.list needs an app review on the live app).
  */
-export const METRIC_PLATFORMS = ["instagram", "facebook", "youtube", "threads"] as const;
+export const METRIC_PLATFORMS = ["tiktok", "instagram", "facebook", "youtube", "threads"] as const;
 export type MetricPlatform = (typeof METRIC_PLATFORMS)[number];
 
 const GRAPH = "https://graph.facebook.com/v21.0";
@@ -89,7 +90,65 @@ async function threads(conn: SocialConnection, post: Post): Promise<PostMetrics>
   return { status: "ok", views: num(m.views), likes: num(m.likes), comments: num(m.replies), shares: (num(m.reposts) ?? 0) + (num(m.quotes) ?? 0) + (num(m.shares) ?? 0) };
 }
 
-const FETCH: Record<MetricPlatform, (c: SocialConnection, p: Post) => Promise<PostMetrics>> = { youtube, facebook, instagram, threads };
+const TIKTOK = "https://open.tiktokapis.com/v2";
+/** TikTok's video ids are bigger than JavaScript's safe integers: keep them as text. */
+async function getBigJson(url: string, init: RequestInit): Promise<any> {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000), cache: "no-store" });
+  const t = await r.text();
+  try { return JSON.parse(t.replace(/([:[,]\s*)(\d{16,})(?=\s*[,\]}])/g, '$1"$2"')); } catch { return { error: { message: `HTTP ${r.status}` } }; }
+}
+const tiktokFailed = (d: any): { status: MetricStatus; note: string } | null => {
+  const e = d?.error;
+  if (!e || e.code === "ok") return null;
+  return { status: /access_token_invalid|token/i.test(e.code) ? "reconnect" : /scope|permission/i.test(e.code) ? "no_permission" : "error", note: String(e.message ?? e.code).slice(0, 200) };
+};
+
+/** The read-only TikTok login, its 24-hour access renewed with the sandbox keys when needed. */
+async function tiktokStatsConnection(): Promise<SocialConnection | null> {
+  const [row] = await db.select().from(socialPlatformConnections).where(and(eq(socialPlatformConnections.platform, "tiktok_stats"), eq(socialPlatformConnections.status, "active"))).orderBy(desc(socialPlatformConnections.updatedAt)).limit(1);
+  const c = row ? await getConnection(row.userId, "tiktok_stats" as SocialPlatform) : null;
+  if (!c || !c.refreshToken || (c.tokenExpiresAt && c.tokenExpiresAt.getTime() > Date.now() + 10 * 60e3)) return c;
+  const t = await refreshTikTokToken(c.refreshToken, true);
+  await db.update(socialPlatformConnections).set({ accessToken: encryptToken(t.accessToken), refreshToken: encryptToken(t.refreshToken), tokenExpiresAt: t.accessExpiresAt, updatedAt: new Date() }).where(eq(socialPlatformConnections.id, c.id));
+  return { ...c, accessToken: t.accessToken, refreshToken: t.refreshToken, tokenExpiresAt: t.accessExpiresAt };
+}
+
+/**
+ * Every TikTok episode at once. The publishing login knows each post's public video id; the statistics login reads its
+ * numbers (one call for up to 20 videos).
+ */
+async function tiktokAll(posts: { episodeId: string; publishId: string; videoId: string | null; permalink?: string | null }[], publishing: SocialConnection[]): Promise<Map<string, PostMetrics & { externalId?: string | null }>> {
+  const out = new Map<string, PostMetrics & { externalId?: string | null }>();
+  const ids = new Map<string, string>();
+  for (const p of posts) {
+    if (p.videoId) { ids.set(p.episodeId, p.videoId); continue; }
+    for (const c of publishing) {
+      const s = await getBigJson(`${TIKTOK}/post/publish/status/fetch/`, { method: "POST", headers: { Authorization: `Bearer ${c.accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ publish_id: p.publishId }) });
+      const id = s.data?.publicaly_available_post_id?.[0]; // (sic) TikTok's spelling
+      if (id) { ids.set(p.episodeId, String(id)); break; }
+    }
+  }
+  let stats: SocialConnection | null = null, connErr: string | null = null;
+  try { stats = await tiktokStatsConnection(); } catch (e) { connErr = (e as Error).message.slice(0, 200); }
+  const byVideo = new Map<string, any>();
+  let failure: { status: MetricStatus; note: string } | null = stats ? null : { status: connErr ? "reconnect" : "no_permission", note: connErr ?? "Conecta las estadísticas de TikTok" };
+  const list = [...new Set(ids.values())];
+  for (let i = 0; stats && !failure && i < list.length; i += 20) {
+    const d = await getBigJson(`${TIKTOK}/video/query/?fields=id,view_count,like_count,comment_count,share_count,share_url`, { method: "POST", headers: { Authorization: `Bearer ${stats.accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ filters: { video_ids: list.slice(i, i + 20) } }) });
+    failure = tiktokFailed(d);
+    for (const v of d.data?.videos ?? []) byVideo.set(String(v.id), v);
+  }
+  const profile = "https://www.tiktok.com/@", account = publishing[0]?.platformAccountName;
+  for (const p of posts) {
+    const id = ids.get(p.episodeId) ?? null, v = id ? byVideo.get(id) : null;
+    const link = v?.share_url ?? (id && p.permalink?.startsWith(profile) ? `${p.permalink.replace(/\/$/, "")}/video/${id}` : id && account ? `${profile}${account}/video/${id}` : p.permalink ?? null);
+    out.set(p.episodeId, v ? { status: "ok", externalId: id, permalink: link, views: num(v.view_count), likes: num(v.like_count), comments: num(v.comment_count), shares: num(v.share_count) }
+      : { ...(failure ?? { status: "error" as const, note: id ? "TikTok no devolvió ese video" : "TikTok todavía no da el enlace público del video" }), externalId: id, permalink: link });
+  }
+  return out;
+}
+
+const FETCH: Record<Exclude<MetricPlatform, "tiktok">, (c: SocialConnection, p: Post) => Promise<PostMetrics>> = { youtube, facebook, instagram, threads };
 const BEST: MetricStatus[] = ["ok", "partial", "no_permission", "reconnect", "error"];
 
 /** Isaac has connected the same accounts from two logins; use whichever connection answers best, newest first. */
@@ -112,15 +171,21 @@ export async function collectMetrics(): Promise<{ episodes: number; saved: numbe
   const byStatus: Record<string, number> = {};
   let saved = 0;
 
+  const known = new Map((await db.selectDistinct({ episodeId: historiasMetrics.episodeId, externalId: historiasMetrics.externalId }).from(historiasMetrics)
+    .where(and(eq(historiasMetrics.platform, "tiktok"), sql`${historiasMetrics.externalId} is not null`))).map((k) => [k.episodeId, k.externalId!]));
+  const published = (platform: string) => episodes.flatMap((e) => {
+    const r = (e.results as Record<string, { status?: string; platformPostId?: string; permalink?: string }> | null)?.[platform];
+    return r?.status === "published" && r.platformPostId ? [{ e, r: r as { platformPostId: string; permalink?: string } }] : [];
+  });
+
   await Promise.all(METRIC_PLATFORMS.map(async (platform) => {
     const conns = await connectionsFor(platform, users);
-    for (const e of episodes) {
-      const r = (e.results as Record<string, { status?: string; platformPostId?: string; permalink?: string }> | null)?.[platform];
-      if (r?.status !== "published" || !r.platformPostId) continue;
+    const tiktok = platform === "tiktok" ? await tiktokAll(published("tiktok").map(({ e, r }) => ({ episodeId: e.id, publishId: r.platformPostId, videoId: known.get(e.id) ?? null, permalink: r.permalink })), conns) : null;
+    for (const { e, r } of published(platform)) {
       const post: Post = { id: r.platformPostId, permalink: r.permalink };
-      let best: PostMetrics = { status: "reconnect", note: "Sin conexión activa" };
-      for (const c of conns) {
-        const m = await FETCH[platform](c, post).catch((err): PostMetrics => ({ status: "error", note: String((err as Error).message).slice(0, 200) }));
+      let best: PostMetrics & { externalId?: string | null } = tiktok?.get(e.id) ?? { status: "reconnect", note: "Sin conexión activa" };
+      for (const c of tiktok ? [] : conns) {
+        const m = await FETCH[platform as Exclude<MetricPlatform, "tiktok">](c, post).catch((err): PostMetrics => ({ status: "error", note: String((err as Error).message).slice(0, 200) }));
         if (c === conns[0] || BEST.indexOf(m.status) < BEST.indexOf(best.status)) best = m;
         if (best.status === "ok") break;
       }
@@ -128,10 +193,10 @@ export async function collectMetrics(): Promise<{ episodes: number; saved: numbe
       const row = {
         episodeId: e.id, platform, day, status: best.status, views: best.views ?? null, likes: best.likes ?? null, comments: best.comments ?? null,
         shares: best.shares ?? null, saves: best.saves ?? null, reach: best.reach ?? null, avgWatchMs: best.avgWatchMs ?? null,
-        permalink: best.permalink ?? null, note: best.note ?? null, fetchedAt: new Date(),
+        permalink: best.permalink ?? null, note: best.note ?? null, externalId: best.externalId ?? null, fetchedAt: new Date(),
       };
       // A passing failure never wipes numbers already read today.
-      const keep = best.status === "ok" || best.status === "partial" ? row : { status: row.status, note: row.note, fetchedAt: row.fetchedAt };
+      const keep = best.status === "ok" || best.status === "partial" ? row : { status: row.status, note: row.note, fetchedAt: row.fetchedAt, ...(row.externalId ? { externalId: row.externalId, permalink: row.permalink } : {}) };
       await db.insert(historiasMetrics).values({ id: `${e.id}:${platform}:${day}`, ...row }).onConflictDoUpdate({ target: historiasMetrics.id, set: keep });
       saved++;
     }

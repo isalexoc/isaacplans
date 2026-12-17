@@ -59,7 +59,6 @@ export function PlatformTiles({ episodeId, results, latest, previous }: { episod
                 </>
               ) : r.status !== "published" ? <span>No se publicó</span>
                 : k === "google_business" ? <span>No da números por publicación</span>
-                : k === "tiktok" ? <span>Números solo en la app de TikTok</span>
                 : !l ? <span>Se leen una vez al día</span>
                 : l.status === "no_permission" ? <span>Falta el permiso de estadísticas</span>
                 : l.status === "reconnect" ? <span>Hay que reconectar la cuenta</span>
@@ -147,13 +146,13 @@ export function ResultsSection({ ranked, rankBy, latest, previous, refreshMetric
           <ul className={`mt-2 space-y-2 text-sm ${MUTED}`}>
             {missing.map((k) => (
               <li key={k} className="flex flex-wrap items-center justify-between gap-2">
-                <span><strong className={STRONG}>{PLATFORM_NAMES[k]}:</strong> {k === "instagram" ? "veo me gusta y comentarios; para ver vistas, alcance, compartidos y guardados falta un permiso." : "publica bien, pero la conexión no incluye las estadísticas."}</span>
-                <StatsButton platform={k} label="Activar estadísticas" className={OUTLINE} />
+                <span><strong className={STRONG}>{PLATFORM_NAMES[k]}:</strong> {k === "instagram" ? "veo me gusta y comentarios; para ver vistas, alcance, compartidos y guardados falta un permiso." : k === "tiktok" ? "publica bien; para ver sus números, conecta tu cuenta una vez más con la app de estadísticas." : "publica bien, pero la conexión no incluye las estadísticas."}</span>
+                <StatsButton platform={k} label={k === "tiktok" ? "Conectar estadísticas" : "Activar estadísticas"} className={OUTLINE} />
               </li>
             ))}
             {dead.filter((k) => !missing.includes(k)).map((k) => <li key={k}><strong className={STRONG}>{PLATFORM_NAMES[k]}:</strong> la sesión caducó. <a className={LINK} href="/es/admin/social-publishing/connections">Reconectar</a></li>)}
           </ul>
-          <p className={`mt-3 text-xs ${MUTED}`}>Antes de activarlas, el permiso tiene que estar agregado en la app de desarrollador de cada red (Meta: instagram_basic, instagram_manage_insights y read_insights; Threads: threads_manage_insights). Si no está, la red muestra un error y la conexión actual sigue publicando igual.</p>
+          <p className={`mt-3 text-xs ${MUTED}`}>Antes de activarlas, el permiso tiene que estar agregado en la app de desarrollador de cada red (Meta: instagram_basic, instagram_manage_insights y read_insights; Threads: threads_manage_insights; TikTok: video.list en el sandbox, con tu cuenta como usuario de prueba). Si no está, la red muestra un error y la conexión actual sigue publicando igual.</p>
         </div>
       )}
 
