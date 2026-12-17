@@ -16,7 +16,7 @@ import { GeminiRefusedError, imageGenerate, omniGenerate } from "./gemini";
 import {
   buildVoice, contactSheet, extractAudio, finalRender, fitUnder, lufs, master, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
 } from "./media";
-import { alignLines, similarity, tokens, type LineSpan } from "./align";
+import { alignLines, similarity, tokens, wordsBetweenLines, type LineSpan } from "./align";
 import { allLines, type CastMember, type Plan, type Scene } from "./planner";
 import { castIndex } from "./state";
 import { ensureDir, log, pool, Spend, writeJson } from "./util";
@@ -405,6 +405,14 @@ async function makeScene(
       spans = al.spans;
       const bad = spans.filter((s) => s.score < 0.8);
       audioNote = spans.map((s) => s.score.toFixed(2)).join(",");
+      const added = wordsBetweenLines(spans, words);
+      if (!bad.length && added.length > 2) {
+        // The lines are right but something else was said between them: another take, same prompt (nothing was wrong with it).
+        lastProblem = `words nobody wrote between the lines: "${added.join(" ").slice(0, 120)}"`;
+        fix = "Every character must say their exact words once, clearly, at a calm pace, and nobody adds other words.";
+        log(`  ${name}: ${lastProblem}`);
+        continue;
+      }
       if (bad.length) {
         lastProblem = `dialogue not spoken as written: ${bad.map((s) => `line ${s.line} heard "${s.heard}"`).join("; ")}`;
         fix = "Every character must say their exact words once, clearly, at a calm pace, and nobody adds other words.";

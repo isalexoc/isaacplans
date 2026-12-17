@@ -31,3 +31,19 @@ for (const hz of [105, 220, 300]) {
   assert.ok(Math.abs(p[p.length >> 1] - hz) < 3, `${hz} Hz measured as ${p[p.length >> 1]?.toFixed(1)}`);
 }
 console.log("historias speakers: ok");
+
+// ── the dialogue check: sound-alike lines pass, missing meaning doesn't (Ep07, 2026-12-17) ──
+import { lineScore, soundOf, wordsBetweenLines } from "./historias/align";
+import { tokens as tk } from "./historias/align";
+const sc = (a: string, b: string) => lineScore(tk(a), tk(b));
+assert.ok(sc("Con estos subí a techos treinta años, mijo.", "Con esto subía techos 30 años, mijo.") >= 0.8, "the take Ep07 lost three times");
+assert.equal(soundOf(tk("vaya allá")), soundOf(tk("baya aya")));
+assert.ok(sc("No lo sostengas solo, como yo.", "Lo sostengas solo, como yo.") < 0.8, "a dropped no is never forgiven");
+assert.ok(sc("Ahora tú eres el techo de esta casa.", "Ahora tú eres el techo de esa casa.") >= 0.8);
+assert.ok(sc("Mañana preguntamos por un seguro de vida.", "Mañana compramos un carro nuevo.") < 0.8, "a different line still fails");
+const w2 = (t: string, s: number) => ({ text: t, start: s, end: s + 0.3 });
+const take = ["Hola", "Rosa.", "y", "hoy", "no", "hubiera", "Adiós", "Rosa."].map((t, i) => w2(t, i));
+const sp = (line: number, a: number, b: number) => ({ line, start: a, end: b + 0.3, score: 1, heard: "", firstIdx: a, lastIdx: b });
+assert.deepEqual(wordsBetweenLines([sp(0, 0, 1), sp(1, 6, 7)], take), ["y", "hoy", "no", "hubiera"]);
+assert.deepEqual(wordsBetweenLines([sp(0, 2, 3)], take), [], "one line: before and after are cut anyway");
+console.log("historias dialogue check: ok");

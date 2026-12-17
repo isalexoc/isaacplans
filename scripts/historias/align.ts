@@ -36,6 +36,43 @@ function editDistance(a: string[], b: string[]): number {
   return dp[a.length][b.length];
 }
 
+/**
+ * How Spanish sounds, as letters: "estos subí a" and "esto subía" are the same words out loud (Ep07, 2026-12-17: three
+ * correct takes rejected), and so are b/v, c/s/z, ll/y, silent h. The transcript writes what it hears; the script was
+ * written by hand. Word boundaries go too, because speech has none.
+ */
+export function soundOf(toks: string[]): string {
+  return toks.join("")
+    .replace(/h/g, "").replace(/v/g, "b").replace(/ll/g, "y").replace(/qu([ei])/g, "k$1").replace(/c([ei])/g, "s$1").replace(/c/g, "k").replace(/z/g, "s")
+    .replace(/g([ei])/g, "j$1").replace(/gu([ei])/g, "g$1").replace(/x/g, "ks").replace(/w/g, "u").replace(/(.)\1+/g, "$1");
+}
+
+/** Words whose loss turns a line into its opposite: never forgiven, however close the rest sounds. */
+const MEANING = new Set(["no", "ni", "nunca", "jamas", "nada", "nadie", "sin", "tampoco"]);
+const meaningKept = (want: string[], heard: string[]) => [...MEANING].every((w) => want.filter((x) => x === w).length === heard.filter((x) => x === w).length);
+
+function charDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * How faithfully a line was spoken: by its words, or by how it sounds when the words differ only on paper. A dropped
+ * "no" fails either way.
+ */
+export function lineScore(want: string[], heard: string[]): number {
+  if (!meaningKept(want, heard)) return Math.min(similarity(want, heard), 0.5);
+  const a = soundOf(want), b = soundOf(heard);
+  const sound = a.length || b.length ? 1 - charDistance(a, b) / Math.max(a.length, b.length) : 1;
+  // Sound only rescues a nearly identical line: what it forgives is spelling, not a missing word.
+  return Math.max(similarity(want, heard), sound >= 0.94 ? sound : 0);
+}
+
 /** 1 = identical word sequences, 0 = nothing in common. */
 export function similarity(a: string[], b: string[]): number {
   if (!a.length && !b.length) return 1;
@@ -83,11 +120,25 @@ export function alignLines(lines: string[], words: Word[]): { spans: LineSpan[];
     let a = best.i, b = best.i + best.len - 1;
     while (a < b && !want.includes(tw[a].tok)) a++;
     while (b > a && !want.includes(tw[b].tok)) b--;
-    spans.push({ line: li, start: tw[a].start, end: tw[b].end, score: best.score, heard: tw.slice(best.i, best.i + best.len).map((x) => x.tok).join(" "), firstIdx: a, lastIdx: b });
+    spans.push({ line: li, start: tw[a].start, end: tw[b].end, score: lineScore(want, tw.slice(best.i, best.i + best.len).map((x) => x.tok)), heard: tw.slice(best.i, best.i + best.len).map((x) => x.tok).join(" "), firstIdx: a, lastIdx: b });
     used += b - a + 1;
     cursor = best.i + best.len;
   }
   return { spans, extraWords: Math.max(0, tw.length - used) };
+}
+
+/**
+ * Words spoken between the first line and the last that belong to none: gibberish or a repeat the model added. The edit
+ * plays a take continuously from one line to the next, so they would end up in the video. Before and after the lines
+ * doesn't matter: the edit cuts there.
+ */
+export function wordsBetweenLines(spans: LineSpan[], words: Word[]): string[] {
+  const found = spans.filter((s) => s.firstIdx >= 0);
+  if (found.length < 2) return [];
+  const tw = tokenWords(words), used = new Set<number>();
+  for (const s of found) for (let i = s.firstIdx; i <= s.lastIdx; i++) used.add(i);
+  const first = Math.min(...found.map((s) => s.firstIdx)), last = Math.max(...found.map((s) => s.lastIdx));
+  return tw.slice(first, last + 1).filter((_, k) => !used.has(first + k)).map((x) => x.tok);
 }
 
 /** Start time of the transcript token right after a given index (to stop a "hold" before the next speech). */
