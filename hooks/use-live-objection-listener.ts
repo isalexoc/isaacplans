@@ -35,6 +35,8 @@ interface UseLiveObjectionListenerArgs {
   lob: string;
   language: "en" | "es";
   enabled: boolean;
+  /** Each finished client sentence, for the live client profile. */
+  onClientSpeech?: (text: string, at: number) => void;
 }
 
 export interface LiveObjectionListener {
@@ -58,7 +60,13 @@ export function useLiveObjectionListener({
   lob,
   language,
   enabled,
+  onClientSpeech,
 }: UseLiveObjectionListenerArgs): LiveObjectionListener {
+  const onClientSpeechRef = useRef(onClientSpeech);
+  useEffect(() => {
+    onClientSpeechRef.current = onClientSpeech;
+  }, [onClientSpeech]);
+
   const { getToken } = useAuth();
   const getTokenRef = useRef(getToken);
   useEffect(() => {
@@ -99,6 +107,7 @@ export function useLiveObjectionListener({
           setSuggestion({ objectionId, key: fireKeyRef.current });
         },
         onEnded: setEnded,
+        onClientSpeech: (text, at) => onClientSpeechRef.current?.(text, at),
       })
   );
 

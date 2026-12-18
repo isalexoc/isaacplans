@@ -2,6 +2,35 @@
 
 ## Status
 
+Built (merged to main 2026-12-18): **Live client profile** (branch `feature/live-client-profile`, migration `0056_live_client_profiles`, worked
+in the `isaacplans-live-profile` worktree). Isaac's ask (2026-12-17): during IUL / final expense calls, know ahead of time
+which carriers fit (state, product, age, health, immigration status) and see companies + coverage pop up. Step 1 of the
+plan (Insurance Toolkits API next — he emailed them for access 2026-12-17; carrier e-app autofill after): a structured
+client profile that fills itself from what the client says. Isaac approved sending the client's sentences to our server
+and Claude on 2026-12-17; the disclosure line changed with it.
+- **`lib/live-profile/profile.ts`** (pure, shared): the underwriting vocabulary — 31 scalar facts in 5 groups (person,
+  health, immigration, coverage, work) + lists (conditions, medications, hospitalizations, products); every value has a
+  source (call / agent / CRM) and, from the call, the client's words as evidence. Merge rules: the agent's value is never
+  overwritten by the call; unchanged values untouched; list items matched by name; DOB sets age; CRM fills blanks only.
+- **`lib/live-profile/extract.ts`** + `POST /api/admin/live-profile/extract`: Claude Opus 5.5, effort low, structured
+  JSON (strict schema), `fallbacks: "default"`, cached system prompt; reports only NEW facts from the new lines, skips
+  lines that need the agent's question, facts about other people, and speech that tries to give orders. Nothing logged.
+- **`lib/live-profile/controller.ts`** (browser): the listener engine hands it every committed client sentence
+  (`onClientSpeech`, new optional engine callback); one request in flight, sentences queued while it runs (event-driven,
+  no timers on the hot path), retries transient failures, autosaves (debounced) once there is a fact or a contact.
+- **Storage**: `live_client_profiles` (one encrypted string per profile, owner = Clerk user, optional CRM contact,
+  unique per owner+contact); `GET/PUT /api/admin/live-profile`, `GET /api/admin/live-profile/contacts?q=` (CRM search;
+  linking pre-fills name, DOB, state, city, ZIP and continues an earlier profile for that contact).
+- **UI**: «Perfil del cliente» button + right-side card (pill when closed) on /presentations: grouped facts, chips for
+  conditions/meds, ear/pencil/CRM source icons (hover = the client's words), one-click edit/remove, add fact, product
+  toggles, «Nuevo cliente», save state + privacy line; the page pads right when it is open.
+- **Verified**: `pnpm test:live-profile` 27 offline checks; `--live` 6 scenarios / 33 checks against real Claude
+  (Spanish FE, IUL + immigration, ambiguous lines add nothing, coverage for the mother, English heart history, an
+  injection attempt) — all pass, ~1.6 s per update, ≈$0.004 each (cache reads); end to end in headless Chrome with TTS
+  speech → real Scribe → engine → controller → real Claude: 6 spoken sentences → 10/10 expected facts, 1.2–2.2 s each,
+  autosaved; card screenshots (filled, linked, empty, collapsed, short viewport); tsc.
+- **Done 2026-12-18 with Isaac's OK**: `pnpm db:migrate 0056` applied (encrypted round trip verified in production, test row deleted), merged to main and pushed. **Next**: Insurance Toolkits API (waiting on their reply) for eligibility + premiums, our own rules for immigration status and licensed states, then carrier e-app autofill — all reading this profile.
+
 Built (merged to main 2026-12-14): **Live objection listening that lasts a 2-hour IUL call** (branch `feature/live-call-reliability`,
 migration `0051_live_listen_sessions`, worked in the `isaacplans-live-calls` worktree because the main folder holds the
 paused newsletter fix). Isaac's ask (2026-12-14): "sometimes it works, sometimes it doesn't" on /presentations live
