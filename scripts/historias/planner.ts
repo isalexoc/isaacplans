@@ -100,7 +100,7 @@ ${COMPLIANCE_RULES}
 
 The JSON you return:
 - idea_id: the id of the idea-bank entry you developed, or -1 for your own idea. slug: short lowercase-dashed version of the title.
-- cast: every person on screen. key = short lowercase id. look = precise English description (age, build, skin, hair, face, wardrobe kept identical across scenes). voice = English description (accent, timbre, emotion). recurring = true only if the key is one of the recurring cast listed.
+- cast: every person on screen. key = short lowercase id. look = precise English description (age, build, skin, hair, face, wardrobe kept identical across scenes: clean everyday clothes, no stains or work dirt). voice = English description (accent, timbre, emotion). recurring = true only if the key is one of the recurring cast listed.
 - scenes: key "s1", "s2"…; kind dialogue (people talk) or broll (montage, no lines); mode: first_frame (we first paint the opening frame with the cast portraits, best look; NOT allowed when a child is in the scene), reference (portraits only as face references; required when a child is in the scene), text (no references, e.g. b-roll of hands, places, crowds). setting/camera/action/ambience in English; lines in Spanish (speaker = cast key). duration 4–15. extension: used=true only to continue the same shot (same camera, same people) for more lines, duration 4–10 (the video model refuses longer); otherwise used=false, duration 0, empty action and lines. shots: for broll only, 3–5 one-sentence English shot descriptions; [] for dialogue.
 - edit: the final cut, in order, audio-led. Beat types: line (scene + line index counting base lines then extension lines; hold = seconds of silent reaction kept after the line, 0–2.5; cover_scene/cover_shot = a broll scene and shot index to show over this line while its audio keeps playing, or "" and -1), picture (one broll shot shown for "seconds", 1–4, with its ambience: shots = [{scene, shot}] with exactly one entry), narration (voice-over "text" in Spanish spoken by narrador or narradora over the listed broll "shots"; keep it to what those shots can cover, about 2.6 words per second). Unused fields: scene "", line -1, hold 0, cover_scene "", cover_shot -1, seconds 0, text "", narrator "none", shots []. Every dialogue line must be used exactly once, in an order that tells the story. The first beat is the hook line (or narration).
 - music: one mood key.
@@ -110,6 +110,9 @@ function words(s: string) { return tokens(s).length; }
 
 /** Speech that fits a generation of `sec` seconds. */
 export const wordBudget = (sec: number) => Math.floor(2.2 * (sec - 1));
+
+/** Work dirt on clothes (Isaac, 2026-12-18: "too exaggerated"). Hands or a paint can in a shot are fine; this is about wardrobe. */
+export const WORK_DIRT = /\b(paint[- ]?(splatter(ed)?|speckled|spattered|stained|spotted|smeared)|(splatter|speckl|spatter|smear|smudg|streak)\w*\s+(with|of)\s+(paint|plaster|drywall|dust|grease|mud|grime|cement)|(dried|wet|white|pale[- ]?\w+)\s+paint\b|drywall dust|plaster dust|grease spots?|dust[- ](streaked|covered)|heavily (spotted|stained)|covered in (paint|dust|plaster|grease|mud|grime))/i;
 
 export function allLines(sc: Scene): Line[] {
   return [...sc.lines, ...(sc.extension.used ? sc.extension.lines : [])];
@@ -132,6 +135,8 @@ export function validatePlan(p: Plan): string[] {
   const shape = shapeErrors(p);
   if (shape.length) return shape.slice(0, 40);
   const errs: string[] = [];
+  for (const c of p.cast) if (WORK_DIRT.test(c.look)) errs.push(`cast ${c.key}: clean everyday clothes, no stains or work dirt ("${c.look.match(WORK_DIRT)![0]}")`);
+  for (const s of p.scenes) for (const t of [s.setting, s.action, s.extension.action, ...s.shots]) if (WORK_DIRT.test(t) && /\b(shirt|t-shirt|pants|jeans|clothes|overalls|apron|sleeve|polo|hoodie|jacket|uniform|boots)\b/i.test(t)) errs.push(`scene ${s.key}: no paint, dust or grease on the clothes ("${t.match(WORK_DIRT)![0]}")`);
   const cast = new Map(p.cast.map((c) => [c.key, c]));
   const scenes = new Map(p.scenes.map((s) => [s.key, s]));
   const recurring = new Set(castIndex().map((c) => c.key));
