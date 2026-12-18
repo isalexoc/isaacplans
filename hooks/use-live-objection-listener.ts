@@ -37,6 +37,8 @@ interface UseLiveObjectionListenerArgs {
   enabled: boolean;
   /** Each finished client sentence, for the live client profile. */
   onClientSpeech?: (text: string, at: number) => void;
+  /** Each finished sentence of the agent (only when his microphone is on), as profile context. */
+  onAgentSpeech?: (text: string, at: number) => void;
 }
 
 export interface LiveObjectionListener {
@@ -49,7 +51,8 @@ export interface LiveObjectionListener {
   ended: ListenEnded | null;
   health: LiveStore<ListenHealth>;
   diagnostics: LiveStore<ListenDiagnostics>;
-  arm: () => Promise<void>;
+  /** captureMic: also transcribe the agent's own voice (second channel). */
+  arm: (options?: { captureMic?: boolean }) => Promise<void>;
   stop: () => void;
   dismissSuggestion: () => void;
   dismissEnded: () => void;
@@ -61,11 +64,14 @@ export function useLiveObjectionListener({
   language,
   enabled,
   onClientSpeech,
+  onAgentSpeech,
 }: UseLiveObjectionListenerArgs): LiveObjectionListener {
   const onClientSpeechRef = useRef(onClientSpeech);
+  const onAgentSpeechRef = useRef(onAgentSpeech);
   useEffect(() => {
     onClientSpeechRef.current = onClientSpeech;
-  }, [onClientSpeech]);
+    onAgentSpeechRef.current = onAgentSpeech;
+  }, [onClientSpeech, onAgentSpeech]);
 
   const { getToken } = useAuth();
   const getTokenRef = useRef(getToken);
@@ -108,6 +114,7 @@ export function useLiveObjectionListener({
         },
         onEnded: setEnded,
         onClientSpeech: (text, at) => onClientSpeechRef.current?.(text, at),
+        onAgentSpeech: (text, at) => onAgentSpeechRef.current?.(text, at),
       })
   );
 
@@ -124,10 +131,13 @@ export function useLiveObjectionListener({
     };
   }, [engine]);
 
-  const arm = useCallback(async () => {
-    if (!enabled) return;
-    await engine.arm();
-  }, [engine, enabled]);
+  const arm = useCallback(
+    async (options?: { captureMic?: boolean }) => {
+      if (!enabled) return;
+      await engine.arm(options);
+    },
+    [engine, enabled]
+  );
   const stop = useCallback(() => engine.stop("user"), [engine]);
   const dismissSuggestion = useCallback(() => setSuggestion(null), []);
   const dismissEnded = useCallback(() => setEnded(null), []);

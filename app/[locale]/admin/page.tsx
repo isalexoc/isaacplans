@@ -38,6 +38,7 @@ import {
   Wallet,
   BatteryCharging,
   Clapperboard,
+  UserRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -93,6 +94,12 @@ const CONTENT_TOOLS: ToolCard[] = [
 ];
 
 const OPERATIONS_TOOLS: ToolCard[] = [
+  {
+    title: "Perfiles de clientes",
+    description: "Lo que se aprendió de cada cliente en las llamadas (edad, estado, salud, estatus, lo que busca). Corrígelo, vincúlalo a un contacto o guárdalo en el CRM como nota.",
+    href: "/es/admin/client-profiles",
+    icon: UserRound,
+  },
   {
     title: "Comentarios",
     description: "Los comentarios de Facebook, Instagram, Threads, YouTube y los anuncios en un solo lugar, con aviso por Telegram cuando llega uno nuevo.",

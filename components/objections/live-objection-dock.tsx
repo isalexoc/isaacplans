@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Headphones, MessageCircleQuestion, Square, TriangleAlert, X } from "lucide-react";
+import { Headphones, MessageCircleQuestion, Mic, MicOff, Square, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   OBJECTION_TYPE_BADGE,
@@ -79,6 +79,8 @@ const COPY = {
     reconnecting: "Reconnecting…",
     stop: "Stop",
     hearing: "Hearing the client",
+    micOn: "Your voice is included too (for short answers in the client profile)",
+    micDenied: "Chrome did not allow the microphone: listening to the client only",
     quiet: "Client quiet",
     noSound:
       "No sound from what you shared yet. If the call has started, Stop and share again — CRM: the call tab with tab audio; Kixie or another dialer: Entire Screen with system audio.",
@@ -96,6 +98,8 @@ const COPY = {
     reconnecting: "Reconectando…",
     stop: "Parar",
     hearing: "Oyendo al cliente",
+    micOn: "También se escucha tu voz (para las respuestas cortas del perfil)",
+    micDenied: "Chrome no permitió el micrófono: solo se escucha al cliente",
     quiet: "Cliente en silencio",
     noSound:
       "Todavía no llega sonido de lo que compartiste. Si la llamada ya empezó, para y comparte otra vez — CRM: la pestaña de la llamada con su audio; Kixie u otro marcador: Pantalla completa con audio del sistema.",
@@ -333,6 +337,16 @@ function ListeningPill({
           {label}
         </span>
         {live && <LevelMeter level={h.level} hearing={h.hearing} language={language} />}
+        {h.mic === "on" && (
+          <span title={t.micOn} aria-label={t.micOn} className="text-rose-700/70 dark:text-rose-300/70">
+            <Mic className="h-3 w-3" />
+          </span>
+        )}
+        {h.mic === "denied" && (
+          <span title={t.micDenied} aria-label={t.micDenied} className="text-amber-600 dark:text-amber-400">
+            <MicOff className="h-3 w-3" />
+          </span>
+        )}
         <span
           className={cn(
             "text-xs tabular-nums",

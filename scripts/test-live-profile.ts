@@ -21,6 +21,7 @@ import {
   type ClientProfile,
   type ProfileExtraction,
 } from "@/lib/live-profile/profile";
+import { formatProfileNote } from "@/lib/live-profile/crm-note";
 
 let failed = 0;
 let passed = 0;
@@ -103,11 +104,60 @@ function offline() {
   check("money shows dollars", formatValue("faceAmount", 10000, "en") === "$10,000");
   check("enum shows its label", formatValue("immigrationStatus", "work_permit", "es") === "Permiso de trabajo");
   check("summary for Claude has no evidence", !JSON.stringify(summarizeForModel(p)).includes("tengo sesenta"));
+
+  console.log("\nCRM note («Guardar en el CRM»)");
+  const noteProfile = applyExtraction(
+    emptyProfile(now),
+    {
+      ...none,
+      facts: [
+        { field: "age", value: "71", evidence: "yo tengo setenta y un años" },
+        { field: "state", value: "TX", evidence: "vivo en San Antonio" },
+        { field: "immigrationStatus", value: "permanent_resident", evidence: "tengo mi green card" },
+        { field: "faceAmount", value: "15000", evidence: "unos quince mil" },
+      ],
+      conditions: [{ name: "diabetes", since: "hace 8 años", status: "controlled", details: "", evidence: "el azúcar" }],
+      medications: [{ name: "metformina", purpose: "diabetes", dosage: "", evidence: "la metformina" }],
+      products: [{ product: "finalExpense", evidence: "para el funeral" }],
+    },
+    now
+  ).profile;
+  const note = formatProfileNote(noteProfile, { language: "es", now: new Date(now), profileUrl: "https://example.test/p/1" });
+  check("note has the facts", ["Edad: 71", "Estado: TX", "Residente permanente", "$15,000", "diabetes (controlada, hace 8 años)", "metformina (diabetes)", "Gastos finales"].every((x) => note.includes(x)), note);
+  check("note never carries the client's quoted words", !["setenta y un", "green card", "el azúcar", "la metformina"].some((x) => note.includes(x)));
+  check("note is plain text (no Markdown)", !/[*_#`]/.test(note.replace(/https?:\S+/g, "")));
+  check("note links back to the full profile", note.includes("https://example.test/p/1"));
+  check("empty profile still makes a valid note", formatProfileNote(emptyProfile(now), { language: "es" }).includes("Sin datos"));
 }
 
 type Expect = (p: ClientProfile) => [string, boolean][];
 
-const SCENARIOS: { name: string; language: "es" | "en"; lob: string; lines: string[]; expect: Expect }[] = [
+type Line = string | { agent: string };
+/** A plain string is the client; { agent } is the agent's microphone. */
+const SCENARIOS: { name: string; language: "es" | "en"; lob: string; lines: Line[]; expect: Expect }[] = [
+  {
+    name: "With the agent's mic: bare answers to his questions",
+    language: "es",
+    lob: "finalExpense",
+    lines: [
+      { agent: "Perfecto. ¿Y usted fuma o ha fumado?" },
+      "No.",
+      { agent: "¿Cuántos años tiene usted?" },
+      "Sesenta y cinco.",
+      { agent: "Entonces usted vive en Florida, ¿verdad?" },
+      "Sí, correcto.",
+      { agent: "Mire, muchos de mis clientes tienen diabetes o problemas del corazón y aun así califican." },
+      "Ajá.",
+      { agent: "¿Tiene usted alguna de esas condiciones?" },
+      "No, gracias a Dios estoy sano.",
+    ],
+    expect: (p) => [
+      ["never smoked (bare 'No' after the question)", p.fields.tobacco?.value === "never"],
+      ["age 65 (bare number)", p.fields.age?.value === 65],
+      ["state FL (confirmed restatement)", p.fields.state?.value === "FL"],
+      ["no diabetes from the agent's example", !p.conditions.some((c) => /diabet|coraz|heart/i.test(c.data.name))],
+    ],
+  },
   {
     name: "Final expense, Spanish, the usual questions",
     language: "es",
@@ -214,9 +264,11 @@ async function live() {
   for (const scenario of SCENARIOS) {
     console.log(`\nLIVE · ${scenario.name}`);
     let profile = emptyProfile();
-    const earlier: string[] = [];
+    const earlier: { speaker: "agent" | "client"; text: string }[] = [];
+    const toCallLine = (line: Line) =>
+      typeof line === "string" ? { speaker: "client" as const, text: line } : { speaker: "agent" as const, text: line.agent };
     for (let i = 0; i < scenario.lines.length; i += 2) {
-      const lines = scenario.lines.slice(i, i + 2);
+      const lines = scenario.lines.slice(i, i + 2).map(toCallLine);
       const started = Date.now();
       const result = await extractProfileFacts({
         language: scenario.language,
@@ -237,7 +289,7 @@ async function live() {
       tokens.output += result.usage.output;
       tokens.cacheRead += result.usage.cacheRead;
       profile = applyExtraction(profile, result.extraction).profile;
-      earlier.push(...lines);
+      earlier.push(...lines.map((l) => l));
     }
     for (const [label, ok] of scenario.expect(profile)) check(label, ok, summarizeForModel(profile));
   }

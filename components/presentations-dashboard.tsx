@@ -30,6 +30,7 @@ import LiveListenPanel from "@/components/objections/live-listen-panel";
 import { useLiveObjectionListener } from "@/hooks/use-live-objection-listener";
 import ClientProfilePanel from "@/components/live-profile/client-profile-panel";
 import { useLiveClientProfile } from "@/hooks/use-live-client-profile";
+import { readCaptureMic } from "@/lib/live-objections/preferences";
 
 interface LineOfBusiness {
   id: ObjectionLob;
@@ -138,6 +139,8 @@ export default function PresentationsDashboard({
   const clientProfile = useLiveClientProfile({ language, lob: activeTab });
   const [profileOpen, setProfileOpen] = useState(false);
   const onClientSpeech = useCallback((text: string) => clientProfile.ingest(text), [clientProfile]);
+  // His own voice (only if he turned it on): context for the client's short answers, never facts.
+  const onAgentSpeech = useCallback((text: string) => clientProfile.ingestAgent(text), [clientProfile]);
 
   const live = useLiveObjectionListener({
     objections,
@@ -145,6 +148,7 @@ export default function PresentationsDashboard({
     language,
     enabled: liveListenEnabled,
     onClientSpeech,
+    onAgentSpeech,
   });
 
   const liveObjection = useMemo(
@@ -251,7 +255,7 @@ export default function PresentationsDashboard({
                   status={live.status}
                   listening={live.isListening}
                   ended={live.ended}
-                  onArm={() => void live.arm()}
+                  onArm={(options) => void live.arm(options)}
                   onStop={live.stop}
                 />
                 <LiveListenPanel
@@ -423,7 +427,7 @@ export default function PresentationsDashboard({
         onStop={live.stop}
         // Straight to the share picker: the disclosure was already said on this call, and the
         // click on this button is the user gesture Chrome needs.
-        onRestart={() => void live.arm()}
+        onRestart={() => void live.arm({ captureMic: readCaptureMic() })}
         onDismissEnded={live.dismissEnded}
       />
 
