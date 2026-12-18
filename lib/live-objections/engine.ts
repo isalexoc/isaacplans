@@ -48,7 +48,7 @@ import type { LiveSessionReport, LiveStopReason } from "./session-types";
  */
 
 /** Bump the ?v= whenever public/worklets/pcm16-forwarder.worklet.js changes — it is CDN-cached. */
-const WORKLET_URL = "/worklets/pcm16-forwarder.worklet.js?v=2";
+const WORKLET_URL = "/worklets/pcm16-forwarder.worklet.js?v=3";
 const WORKLET_NAME = "pcm16-forwarder";
 const TOKEN_URL = "/api/admin/live-objections/token";
 export const SESSION_REPORT_URL = "/api/admin/live-objections/session";
@@ -128,6 +128,8 @@ export type ListenHealth = {
   /** ElevenLabs said the account is out of credit; it keeps retrying every 30 s. */
   outOfCredit: boolean;
   reconnects: number;
+  /** The agent's own microphone (second channel): on, off, or refused by the browser. */
+  mic: "on" | "off" | "denied";
 };
 
 export interface ListenEnded {
@@ -150,6 +152,11 @@ export interface LiveListenerCallbacks {
    * (lib/live-profile/controller.ts). Optional: without it nothing leaves the browser but audio.
    */
   onClientSpeech?: (text: string, at: number) => void;
+  /**
+   * Each finished sentence the AGENT says, when his microphone is on (channel 1). Only for the live
+   * client profile's context — never matched against objections, whose triggers are client phrases.
+   */
+  onAgentSpeech?: (text: string, at: number) => void;
 }
 
 interface TokenResponse {
@@ -187,6 +194,7 @@ export const INITIAL_HEALTH: ListenHealth = {
   problem: null,
   outOfCredit: false,
   reconnects: 0,
+  mic: "off",
 };
 
 export const INITIAL_DIAGNOSTICS: ListenDiagnostics = {
@@ -218,6 +226,11 @@ export class LiveListenerEngine {
   private status: ListenStatus = "idle";
   private armed = false;
   private stream: MediaStream | null = null;
+  /** The agent's microphone, when he chose to include his voice. */
+  private micStream: MediaStream | null = null;
+  /** 1 = the client only; 2 = client on channel 0, agent on channel 1 (one socket, Scribe multichannel). */
+  private channels: 1 | 2 = 1;
+  private micState: ListenHealth["mic"] = "off";
   private ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
   private sink: GainNode | null = null;
@@ -264,7 +277,7 @@ export class LiveListenerEngine {
    * Must be called straight from a click: getDisplayMedia needs the transient user activation and
    * it is the FIRST await here for that reason.
    */
-  async arm(): Promise<void> {
+  async arm(options: { captureMic?: boolean } = {}): Promise<void> {
     if (this.armed || this.status === "starting") return;
     this.cb.onEnded(null);
 
@@ -344,6 +357,39 @@ export class LiveListenerEngine {
     this.health.set(INITIAL_HEALTH);
     this.diagnostics.set(INITIAL_DIAGNOSTICS);
 
+    // The agent's voice, if he wants it: it lets the client profile read a bare "no" as the answer
+    // to his "¿usted fuma?". Asked with the browser's DEFAULT processing on purpose — the dialer in
+    // the other tab already holds the microphone that way, so this shares its capture instead of
+    // reconfiguring it under a live call. If it fails, listening carries on with the client only.
+    this.channels = 1;
+    this.micState = "off";
+    if (options.captureMic) {
+      try {
+        const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (mic.getAudioTracks().length) {
+          this.micStream = mic;
+          this.channels = 2;
+          this.micState = "on";
+          mic.getAudioTracks().forEach((track) =>
+            track.addEventListener("ended", () => {
+              if (this.micStream === mic) {
+                this.micState = "off";
+                this.pushHealth(Date.now(), true);
+              }
+            })
+          );
+        }
+      } catch (err) {
+        this.micState = "denied";
+        if (this.session) this.session.lastError = `microphone: ${err instanceof DOMException ? err.name : "unavailable"}`;
+      }
+      if (!this.armed) {
+        this.micStream?.getTracks().forEach((track) => track.stop());
+        this.micStream = null;
+        return;
+      }
+    }
+
     try {
       let ctx: AudioContext;
       try {
@@ -369,20 +415,29 @@ export class LiveListenerEngine {
       if (!this.armed) return;
 
       const source = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+      let input: AudioNode = source;
+      if (this.channels === 2 && this.micStream) {
+        // A ChannelMerger downmixes each input to mono, then lays them side by side: channel 0 the
+        // client (the shared call), channel 1 the agent (his microphone).
+        const merger = ctx.createChannelMerger(2);
+        source.connect(merger, 0, 0);
+        ctx.createMediaStreamSource(this.micStream).connect(merger, 0, 1);
+        input = merger;
+      }
       const node = new AudioWorkletNode(ctx, WORKLET_NAME, {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
-        // Web Audio downmixes the stereo capture to mono before process(); ElevenLabs takes mono.
-        channelCount: 1,
+        // Mono: Web Audio downmixes the stereo capture before process(). Two channels: kept apart.
+        channelCount: this.channels,
         channelCountMode: "explicit",
-        channelInterpretation: "speakers",
-        processorOptions: { frameSamples: FRAME_SAMPLES },
+        channelInterpretation: this.channels === 2 ? "discrete" : "speakers",
+        processorOptions: { frameSamples: FRAME_SAMPLES, channels: this.channels },
       });
       this.node = node;
       node.port.onmessage = (event: MessageEvent<{ pcm: ArrayBuffer; peak: number }>) =>
         this.onFrame(event.data.pcm, event.data.peak);
-      source.connect(node);
+      input.connect(node);
       // Routed to the speakers through a gain of ZERO: silent (no echo of the client into the
       // room), but it makes the node part of a graph Chrome always renders, so the frame clock
       // that drives every health check keeps running in a background tab.
@@ -469,6 +524,10 @@ export class LiveListenerEngine {
 
     // Stopping every track is what removes Chrome's blue "Stop sharing" bar.
     this.stream?.getTracks().forEach((track) => track.stop());
+    this.micStream?.getTracks().forEach((track) => track.stop());
+    this.micStream = null;
+    this.channels = 1;
+    this.micState = "off";
     this.stream = null;
 
     const ctx = this.ctx;
@@ -615,6 +674,9 @@ export class LiveListenerEngine {
       // The server then speaks at least every 2 s while we stream, which is how a dead socket
       // is told apart from a quiet client.
       keepalive_interval_ms: String(KEEPALIVE_MS),
+      // With the agent's microphone: two channels transcribed separately on this one socket, each
+      // transcript labeled with its channel_index (billed per channel).
+      ...(this.channels === 2 ? { num_channels: "2", use_multi_channel: "true" } : {}),
     });
 
     try {
@@ -781,7 +843,7 @@ export class LiveListenerEngine {
   }
 
   private onServerMessage(raw: string, now: number): void {
-    let data: { message_type?: string; text?: string; error?: string; warning?: string };
+    let data: { message_type?: string; text?: string; error?: string; warning?: string; channel_index?: number };
     try {
       data = JSON.parse(raw);
     } catch {
@@ -794,10 +856,18 @@ export class LiveListenerEngine {
         this.diagnostics.set((d) => ({ ...d, lastEvent: "connected" }));
         return;
       case "partial_transcript":
-        // Keepalives arrive as partials with no text.
-        if (data.text) this.onTranscript(data.text, false, now);
-        return;
       case "committed_transcript":
+        // Channel 1 is the agent: finished sentences go to the client profile as context, and
+        // nothing he says is ever matched against the objections.
+        if (data.channel_index === 1) {
+          if (data.message_type === "committed_transcript" && data.text) this.cb.onAgentSpeech?.(data.text, now);
+          return;
+        }
+        if (data.message_type === "partial_transcript") {
+          // Keepalives arrive as partials with no text.
+          if (data.text) this.onTranscript(data.text, false, now);
+          return;
+        }
         if (data.text) this.onTranscript(data.text, true, now);
         return;
       case "warning":
@@ -948,7 +1018,7 @@ export class LiveListenerEngine {
           open.send(
             JSON.stringify({
               message_type: "input_audio_chunk",
-              audio_base_64: toBase64(new Int16Array(FRAME_SAMPLES).buffer),
+              audio_base_64: toBase64(new Int16Array(FRAME_SAMPLES * this.channels).buffer),
               commit: false,
               sample_rate: this.sampleRate,
             })
@@ -980,6 +1050,7 @@ export class LiveListenerEngine {
       problem: this.status === "reconnecting" ? this.problem : null,
       outOfCredit: this.outOfCredit,
       reconnects: s ? Math.max(0, s.opens - 1) : 0,
+      mic: this.micState,
     });
   }
 

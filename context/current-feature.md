@@ -2,6 +2,30 @@
 
 ## Status
 
+Built (merged to main 2026-12-18): **Client profiles in the CRM, a profiles page, and the agent's voice** (branch `feature/client-profiles-crm`,
+migration `0057_live_profile_crm_note`, worktree `isaacplans-profiles`). Isaac's asks (2026-12-18): «Guardar en el CRM»
+and a «Perfiles de clientes» admin page (NOT CRM custom fields: he does not want his CRM heavier), and hearing his voice so
+a bare "no" after "¿usted fuma?" counts.
+- **CRM note** (`lib/live-profile/crm-note.ts`, `POST /api/admin/live-profile/crm-note`): one plain-text emoji note per
+  profile in the call-summary style, created the first time and updated in place (`crm_note_id`, `crm_synced_at`; a note
+  deleted in the CRM is recreated). Facts only — the client's quoted words stay encrypted in the database. The card shows
+  "Aún no está en el CRM" / "Hay cambios…" / "En el CRM · hace X".
+- **/admin/client-profiles** (+ card on /admin): every profile of the agent, newest first, search by name/state/condition/
+  medication, CRM state per row; `/admin/client-profiles/[id]` = the same card full width + «Abrir en el CRM» + «Eliminar»
+  (confirm; `DELETE /api/admin/live-profile?id=`; the CRM note stays).
+- **Agent's voice**: checkbox in the start dialog (localStorage, default on). The engine opens his mic with DEFAULT
+  processing (shares the dialer's capture), merges client (ch 0) + agent (ch 1) into one Scribe socket with
+  `num_channels=2&use_multi_channel=true` (verified: transcripts carry `channel_index`); worklet `?v=3` interleaves.
+  Channel 1 commits go only to the profile controller as the question behind the next client line; short client lines
+  are sent only when a recent agent line asked something. Prompt: facts must come from the client (stated, or an answer/
+  confirmation); never from the agent alone. Mic refused → client only (MicOff in the dock).
+- **Verified**: `pnpm test:live-profile` 32 offline (incl. note format: facts present, no quotes, plain text); `--live`
+  7 scenarios / 64 checks incl. bare answers with the agent's mic; e2e two-voice harness (synthetic tab + synthetic mic →
+  real two-channel Scribe → real Claude): 6/6 (No → never smoked, 68 → age, "vive en Georgia, ¿verdad?" + "Sí" → GA,
+  agent's "déjeme pensarlo" fired no card); screenshots of list, detail, synced; tsc; `pnpm build`.
+- **Not yet verified**: a real «Guardar en el CRM» write and update on a real contact (needs Isaac's OK to touch a
+  contact); a real call with his microphone. **Done 2026-12-18 with Isaac's OK**: `pnpm db:migrate 0057` applied (list/delete/columns round trip verified in production, test row deleted), merged to main and pushed.
+
 Built (merged to main 2026-12-18): **Live client profile** (branch `feature/live-client-profile`, migration `0056_live_client_profiles`, worked
 in the `isaacplans-live-profile` worktree). Isaac's ask (2026-12-17): during IUL / final expense calls, know ahead of time
 which carriers fit (state, product, age, health, immigration status) and see companies + coverage pop up. Step 1 of the

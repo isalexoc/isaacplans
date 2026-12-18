@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Check,
+  CloudUpload,
   Database,
   Ear,
   Link2,
@@ -72,6 +73,13 @@ const COPY = {
     close: "Cerrar",
     edit: "Editar",
     remove: "Quitar",
+    saveToCrm: "Guardar en el CRM",
+    savingToCrm: "Guardando en el CRM…",
+    inCrm: "En el CRM",
+    crmChanged: "Hay cambios que aún no están en el CRM",
+    crmNever: "Aún no está en el CRM",
+    crmNeedsContact: "Vincula un contacto para poder guardarlo en el CRM como nota.",
+    ago: "hace",
   },
   en: {
     title: "Client profile",
@@ -101,6 +109,13 @@ const COPY = {
     close: "Close",
     edit: "Edit",
     remove: "Remove",
+    saveToCrm: "Save to CRM",
+    savingToCrm: "Saving to the CRM…",
+    inCrm: "In the CRM",
+    crmChanged: "There are changes not in the CRM yet",
+    crmNever: "Not in the CRM yet",
+    crmNeedsContact: "Link a contact to save it to the CRM as a note.",
+    ago: "",
   },
 } as const;
 
@@ -133,16 +148,26 @@ interface ClientProfilePanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   listening: boolean;
+  /** "floating" on /presentations (fixed right, collapsible); "page" on /admin/client-profiles/[id]. */
+  variant?: "floating" | "page";
 }
 
-export default function ClientProfilePanel({ controller, language, open, onOpenChange, listening }: ClientProfilePanelProps) {
+export default function ClientProfilePanel({
+  controller,
+  language,
+  open,
+  onOpenChange,
+  listening,
+  variant = "floating",
+}: ClientProfilePanelProps) {
+  const page = variant === "page";
   const state = useSyncExternalStore(controller.state.subscribe, controller.state.get, controller.state.get);
   const t = COPY[language];
   const count = factCount(state.profile);
   const now = useNow(1_000);
   const fresh = Object.values(state.highlights).some((at) => now - at < 6_000);
 
-  if (!open) {
+  if (!open && !page) {
     if (!listening && count === 0) return null;
     return (
       <button
@@ -165,7 +190,10 @@ export default function ClientProfilePanel({ controller, language, open, onOpenC
   return (
     <aside
       className={cn(
-        "fixed right-3 top-24 z-30 flex max-h-[calc(100vh-12rem)] w-[22rem] flex-col overflow-hidden rounded-xl border shadow-xl",
+        "flex flex-col overflow-hidden rounded-xl border",
+        page
+          ? "w-full shadow-sm"
+          : "fixed right-3 top-24 z-30 max-h-[calc(100vh-12rem)] w-[22rem] shadow-xl",
         "border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
       )}
       aria-label={t.title}
@@ -177,26 +205,31 @@ export default function ClientProfilePanel({ controller, language, open, onOpenC
           {count} {t.facts}
         </span>
         {state.extracting && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" aria-label={t.listening} />}
-        <button
-          type="button"
-          onClick={() => void controller.reset()}
-          title={t.newClient}
-          aria-label={t.newClient}
-          className="ml-auto shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onOpenChange(false)}
-          aria-label={t.close}
-          className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        {!page && (
+          <>
+            <button
+              type="button"
+              onClick={() => void controller.reset()}
+              title={t.newClient}
+              aria-label={t.newClient}
+              className="ml-auto shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              aria-label={t.close}
+              className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </>
+        )}
       </header>
 
       <ContactRow controller={controller} contact={state.contact} language={language} />
+      <CrmRow controller={controller} language={language} now={now} />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         {count === 0 && <p className="py-2 text-xs leading-snug text-slate-500 dark:text-slate-400">{t.empty}</p>}
@@ -702,5 +735,64 @@ function QuickAdd({ placeholder, onAdd }: { placeholder: string; onAdd: (value: 
       placeholder={placeholder}
       className="h-6 rounded border border-dashed border-slate-300 bg-transparent px-1.5 text-[11px] text-slate-800 placeholder:text-slate-400 dark:border-slate-600 dark:text-slate-100"
     />
+  );
+}
+
+function ago(iso: string, now: number, language: ProfileLanguage): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return language === "es" ? "ahora" : "just now";
+  if (minutes < 60) return language === "es" ? `hace ${minutes} min` : `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return language === "es" ? `hace ${hours} h` : `${hours} h ago`;
+  return new Date(iso).toLocaleDateString(language === "es" ? "es-US" : "en-US", { day: "numeric", month: "short" });
+}
+
+/** «Guardar en el CRM»: one note on the linked contact, created once and updated in place. */
+function CrmRow({ controller, language, now }: { controller: LiveProfileController; language: ProfileLanguage; now: number }) {
+  const state = useSyncExternalStore(controller.state.subscribe, controller.state.get, controller.state.get);
+  const t = COPY[language];
+  if (!state.contact) {
+    if (factCount(state.profile) === 0) return null;
+    return (
+      <p className="border-b border-slate-200 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+        {t.crmNeedsContact}
+      </p>
+    );
+  }
+  const { syncing, syncedAt, error } = state.crm;
+  const changed = syncedAt ? state.profile.updatedAt > Date.parse(syncedAt) + 1_000 : true;
+  const status = syncing
+    ? t.savingToCrm
+    : !syncedAt
+      ? t.crmNever
+      : changed
+        ? t.crmChanged
+        : `${t.inCrm} · ${ago(syncedAt, now, language)}`;
+  return (
+    <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-1.5 text-[11px] dark:border-slate-700">
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          error ? "text-rose-700 dark:text-rose-300" : changed && !syncing ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"
+        )}
+        title={error ?? status}
+      >
+        {error ?? status}
+      </span>
+      <button
+        type="button"
+        disabled={syncing}
+        onClick={() => void controller.saveToCrm()}
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60",
+          changed
+            ? "bg-[#0077B6] text-white hover:bg-[#0077B6]/90 dark:bg-[#00B4D8] dark:text-slate-950"
+            : "border border-slate-300 text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"
+        )}
+      >
+        {syncing ? <Loader2 className="h-3 w-3 animate-spin" /> : <CloudUpload className="h-3 w-3" />}
+        {t.saveToCrm}
+      </button>
+    </div>
   );
 }

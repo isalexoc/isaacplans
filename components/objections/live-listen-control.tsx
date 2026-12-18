@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Headphones, Loader2, TriangleAlert } from "lucide-react";
 import {
   AlertDialog,
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import type { ScriptLang } from "@/components/presentation-scripts/script-portable-text";
 import type { ListenEnded, ListenStatus } from "@/hooks/use-live-objection-listener";
 import { END_COPY } from "@/components/objections/live-listen-copy";
+import { readCaptureMic, writeCaptureMic } from "@/lib/live-objections/preferences";
 
 /**
  * Arming live listening.
@@ -72,7 +73,8 @@ interface LiveListenControlProps {
   listening: boolean;
   /** Shown here only when it failed to START; a mid-call end is shown in the dock instead. */
   ended: ListenEnded | null;
-  onArm: () => void;
+  /** captureMic: also transcribe the agent's own voice. */
+  onArm: (options: { captureMic: boolean }) => void;
   onStop: () => void;
 }
 
@@ -85,6 +87,8 @@ export default function LiveListenControl({
   onStop,
 }: LiveListenControlProps) {
   const [confirming, setConfirming] = useState(false);
+  const [captureMic, setCaptureMic] = useState(true);
+  useEffect(() => setCaptureMic(readCaptureMic()), []);
   const starting = status === "starting";
   const error = ended && !ended.midCall ? END_COPY[ended.reason][language] : null;
 
@@ -150,10 +154,29 @@ export default function LiveListenControl({
                     ))}
                   </ol>
                 </div>
+                <label className="flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 px-3 py-2 dark:border-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={captureMic}
+                    onChange={(e) => {
+                      setCaptureMic(e.target.checked);
+                      writeCaptureMic(e.target.checked);
+                    }}
+                    className="mt-0.5 h-4 w-4 accent-[#0077B6]"
+                  />
+                  <span className="text-xs leading-snug text-slate-700 dark:text-slate-200">
+                    <span className="font-semibold">
+                      {language === "en" ? "Also listen to my voice" : "Escuchar también mi voz"}
+                    </span>{" "}
+                    {language === "en"
+                      ? "— so the client profile understands short answers to your questions (“Do you smoke?” — “No”). Your words never bring up objection cards."
+                      : "— así el perfil del cliente entiende las respuestas cortas a tus preguntas («¿Fuma?» — «No»). Lo que tú dices nunca muestra tarjetas de objeciones."}
+                  </span>
+                </label>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {language === "en"
-                    ? "Only the call's audio is used, and only while this is on. Your microphone is never opened. Nothing is recorded and the conversation is never saved: what the client says brings up objection answers and fills the client profile (age, state, health, status), and only those profile facts are kept, encrypted."
-                    : "Solo se usa el audio de la llamada, y solo mientras esto esté activo. Tu micrófono nunca se abre. No se graba nada ni se guarda la conversación: lo que dice el cliente sirve para mostrar respuestas a objeciones y llenar su perfil (edad, estado, salud, estatus), y solo esos datos del perfil se guardan, cifrados."}
+                    ? `Only the call's audio${captureMic ? " and your microphone" : ""} ${captureMic ? "are" : "is"} used, and only while this is on.${captureMic ? "" : " Your microphone is never opened."} Nothing is recorded and the conversation is never saved: what is said brings up objection answers and fills the client profile (age, state, health, status), and only those profile facts are kept, encrypted.`
+                    : `Solo se usa el audio de la llamada${captureMic ? " y tu micrófono" : ""}, y solo mientras esto esté activo.${captureMic ? "" : " Tu micrófono nunca se abre."} No se graba nada ni se guarda la conversación: lo que se dice sirve para mostrar respuestas a objeciones y llenar el perfil del cliente (edad, estado, salud, estatus), y solo esos datos del perfil se guardan, cifrados.`}
                 </p>
               </div>
             </AlertDialogDescription>
@@ -163,7 +186,7 @@ export default function LiveListenControl({
             <AlertDialogAction
               onClick={() => {
                 setConfirming(false);
-                onArm();
+                onArm({ captureMic });
               }}
               className="bg-[#0077B6] text-white hover:bg-[#0077B6]/90 dark:bg-[#00B4D8] dark:text-slate-950 dark:hover:bg-[#00B4D8]/90"
             >

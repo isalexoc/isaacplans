@@ -393,6 +393,13 @@
       "when": 1797566634161,
       "tag": "0056_live_client_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "5",
+      "when": 1797612196244,
+      "tag": "0057_live_profile_crm_note",
+      "breakpoints": true
     }
   ]
 }

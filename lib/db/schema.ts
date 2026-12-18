@@ -1871,6 +1871,9 @@ export const liveClientProfiles = pgTable("live_client_profiles", {
   ownerUserId: text("owner_user_id").notNull(),          // Clerk id of the agent
   contactId:   text("contact_id"),                       // Agent CRM contact, once linked
   data:        text("data").notNull(),                   // encrypted ClientProfile JSON
+  /** The one CRM note «Guardar en el CRM» keeps up to date (updated in place, never duplicated). */
+  crmNoteId:   text("crm_note_id"),
+  crmSyncedAt: timestamp("crm_synced_at"),
   createdAt:   timestamp("created_at").defaultNow().notNull(),
   updatedAt:   timestamp("updated_at").defaultNow().notNull(),
 }, (t) => ({

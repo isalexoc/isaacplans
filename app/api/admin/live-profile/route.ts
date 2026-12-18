@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { loadProfileById, profileForContact, saveProfile } from "@/lib/live-profile/store";
+import { deleteProfile, loadProfileById, profileForContact, saveProfile } from "@/lib/live-profile/store";
 
 /**
  * Load and save the live client profile (lib/live-profile/store.ts).
@@ -9,6 +9,7 @@ import { loadProfileById, profileForContact, saveProfile } from "@/lib/live-prof
  *   GET ?id=…         a saved profile by id
  *   PUT { id, contactId, profile }   create or update; returns { id }. 409 when the contact already
  *                     has another profile of this agent's (the browser then loads that one).
+ *   DELETE ?id=…      deletes one of this agent's profiles (its CRM note, if any, stays in the CRM).
  *
  * Profiles are encrypted at rest and belong to the agent who made them. Admin-only (middleware).
  */
@@ -30,7 +31,13 @@ export async function GET(req: Request) {
     if (id && ID.test(id)) {
       const saved = await loadProfileById(userId, id);
       if (!saved) return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
-      return NextResponse.json({ ok: true, id: saved.id, contactId: saved.contactId, profile: saved.profile });
+      return NextResponse.json({
+        ok: true,
+        id: saved.id,
+        contactId: saved.contactId,
+        profile: saved.profile,
+        crmSyncedAt: saved.crmSyncedAt,
+      });
     }
   } catch (error) {
     console.error("[live-profile] load:", error instanceof Error ? error.message : error);
@@ -60,5 +67,21 @@ export async function PUT(req: Request) {
     // Message only: never the profile.
     console.error("[live-profile] save:", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json({ ok: false, error: "Could not save the profile" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  const { userId } = await auth();
+  if (!userId) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id || !ID.test(id)) return NextResponse.json({ ok: false, error: "id required" }, { status: 400 });
+  try {
+    const deleted = await deleteProfile(userId, id);
+    return deleted
+      ? NextResponse.json({ ok: true })
+      : NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
+  } catch (error) {
+    console.error("[live-profile] delete:", error instanceof Error ? error.message : "unknown error");
+    return NextResponse.json({ ok: false, error: "Could not delete the profile" }, { status: 500 });
   }
 }
