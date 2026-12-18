@@ -225,6 +225,7 @@ export async function profileForContact(
         state: stateCode(contact.state) ?? undefined,
         city: contact.city,
         zip: contact.postalCode,
+        phone: contact.phone,
       }
     : {};
 

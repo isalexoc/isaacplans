@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import {
   Check,
   CloudUpload,
+  PhoneCall,
   Database,
   Ear,
   Link2,
@@ -16,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ContactHit, LiveProfileController } from "@/lib/live-profile/controller";
+import type { CallerState, ContactHit, LiveProfileController } from "@/lib/live-profile/controller";
 import {
   GROUP_LABELS,
   OPTION_LABELS,
@@ -25,6 +26,7 @@ import {
   SCALAR_FIELDS,
   SCALAR_KEYS,
   factCount,
+  formatPhone,
   formatValue,
   type Fact,
   type FactSource,
@@ -48,6 +50,7 @@ const COPY = {
   es: {
     title: "Perfil del cliente",
     facts: "datos",
+    fact: "dato",
     listening: "Llenándose con la llamada…",
     linkPlaceholder: "Vincular contacto del CRM (nombre o teléfono)",
     noResults: "Sin resultados",
@@ -84,6 +87,7 @@ const COPY = {
   en: {
     title: "Client profile",
     facts: "facts",
+    fact: "fact",
     listening: "Filling in from the call…",
     linkPlaceholder: "Link a CRM contact (name or phone)",
     noResults: "No results",
@@ -150,6 +154,8 @@ interface ClientProfilePanelProps {
   listening: boolean;
   /** "floating" on /presentations (fixed right, collapsible); "page" on /admin/client-profiles/[id]. */
   variant?: "floating" | "page";
+  /** After «Nuevo cliente»: look at the screen again for who is on the call. */
+  onNewClient?: () => void;
 }
 
 export default function ClientProfilePanel({
@@ -159,6 +165,7 @@ export default function ClientProfilePanel({
   onOpenChange,
   listening,
   variant = "floating",
+  onNewClient,
 }: ClientProfilePanelProps) {
   const page = variant === "page";
   const state = useSyncExternalStore(controller.state.subscribe, controller.state.get, controller.state.get);
@@ -180,7 +187,7 @@ export default function ClientProfilePanel({
         )}
       >
         <UserRound className="h-3.5 w-3.5" />
-        {t.title}
+        {state.contact?.name || t.title}
         <span className="rounded-full bg-[#0077B6]/10 px-1.5 tabular-nums dark:bg-[#00B4D8]/15">{count}</span>
         {(state.extracting || fresh) && <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" aria-hidden />}
       </button>
@@ -202,14 +209,14 @@ export default function ClientProfilePanel({
         <UserRound className="h-4 w-4 shrink-0 text-[#0077B6] dark:text-[#4FC3E8]" />
         <h2 className="whitespace-nowrap text-sm font-bold text-slate-900 dark:text-slate-50">{t.title}</h2>
         <span className="whitespace-nowrap rounded-full bg-slate-100 px-1.5 text-[11px] tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-          {count} {t.facts}
+          {count} {count === 1 ? t.fact : t.facts}
         </span>
         {state.extracting && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" aria-label={t.listening} />}
         {!page && (
           <>
             <button
               type="button"
-              onClick={() => void controller.reset()}
+              onClick={() => void controller.reset().then(() => onNewClient?.())}
               title={t.newClient}
               aria-label={t.newClient}
               className="ml-auto shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
@@ -229,6 +236,7 @@ export default function ClientProfilePanel({
       </header>
 
       <ContactRow controller={controller} contact={state.contact} language={language} />
+      {state.caller && !state.caller.dismissed && <CallerBanner controller={controller} caller={state.caller} language={language} />}
       <CrmRow controller={controller} language={language} now={now} />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
@@ -794,5 +802,99 @@ function CrmRow({ controller, language, now }: { controller: LiveProfileControll
         {t.saveToCrm}
       </button>
     </div>
+  );
+}
+
+const APP_LABEL: Record<string, string> = { crm_dialer: "CRM", kixie: "Kixie", whatsapp: "WhatsApp", other: "", none: "" };
+
+/** Who the shared screen shows on the call, and what was done about it (LiveProfileController.onCallerSeen). */
+function CallerBanner({
+  controller,
+  caller,
+  language,
+}: {
+  controller: LiveProfileController;
+  caller: CallerState;
+  language: ProfileLanguage;
+}) {
+  const es = language === "es";
+  const who = caller.name || (caller.phone ? formatPhone(caller.phone) : "");
+  const app = APP_LABEL[caller.app] ?? "";
+  const via = app ? (es ? ` · llamada de ${app}` : ` · ${app} call`) : "";
+  if (caller.status === "linked" && !caller.auto) return null;
+
+  const box = (tone: "ok" | "info" | "warn", body: React.ReactNode) => (
+    <div
+      className={cn(
+        "flex items-start gap-2 border-b px-3 py-1.5 text-[11px] leading-snug",
+        tone === "ok" && "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200",
+        tone === "info" && "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100",
+        tone === "warn" && "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"
+      )}
+    >
+      <PhoneCall className="mt-0.5 h-3 w-3 shrink-0" />
+      <div className="min-w-0 flex-1">{body}</div>
+      <button type="button" onClick={() => controller.dismissCaller()} aria-label={es ? "Cerrar" : "Close"} className="shrink-0 opacity-60 hover:opacity-100">
+        <X className="h-3 w-3" />
+      </button>
+    </div>
+  );
+  const pick = (hit: ContactHit, onPick: () => void) => (
+    <button
+      key={hit.id}
+      type="button"
+      onClick={onPick}
+      className="mr-1 mt-1 inline-flex items-center rounded-full border border-current/30 bg-white/70 px-2 py-0.5 font-semibold hover:bg-white dark:bg-slate-900/60"
+    >
+      {hit.name || hit.phone}
+      {hit.phone && hit.name && <span className="ml-1 font-normal opacity-70">{hit.phone}</span>}
+    </button>
+  );
+
+  if (caller.status === "linked") {
+    return box("ok", <>{es ? "Vinculado solo: " : "Linked automatically: "}<b>{who}</b>{via}</>);
+  }
+  if (caller.status === "suggest") {
+    return box(
+      "info",
+      <>
+        {es ? "En la llamada: " : "On the call: "}
+        <b>{who}</b>
+        {via}. {es ? "¿Es alguno de estos contactos?" : "Is it one of these contacts?"}
+        <div>{caller.contacts.map((hit) => pick(hit, () => void controller.confirmCaller(hit)))}</div>
+      </>
+    );
+  }
+  if (caller.status === "unknown") {
+    return box(
+      "info",
+      <>
+        {es ? "En la llamada: " : "On the call: "}
+        <b>{who}</b>
+        {via}. {es ? "No está en tu CRM; el número quedó en el perfil." : "Not in your CRM; the number is in the profile."}
+      </>
+    );
+  }
+  // new-call: a different caller while this profile already belongs to someone.
+  return box(
+    "warn",
+    <>
+      {es ? "Nueva llamada: " : "New call: "}
+      <b>{who}</b>
+      {via}.{" "}
+      <button
+        type="button"
+        onClick={() => void controller.startNewProfileFor(caller.exact ? caller.contacts[0] : null)}
+        className="mt-1 inline-flex items-center rounded-md bg-amber-600 px-2 py-0.5 font-semibold text-white hover:bg-amber-700"
+      >
+        {caller.exact
+          ? es
+            ? `Perfil nuevo para ${caller.contacts[0].name || who}`
+            : `New profile for ${caller.contacts[0].name || who}`
+          : es
+            ? "Perfil nuevo para esta llamada"
+            : "New profile for this call"}
+      </button>
+    </>
   );
 }

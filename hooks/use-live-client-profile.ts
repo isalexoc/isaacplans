@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { LiveProfileController } from "@/lib/live-profile/controller";
+import { CallerWatcher } from "@/lib/live-profile/caller-watch";
 
 /**
  * One live client profile controller for the presentations page (lib/live-profile/controller.ts).
@@ -44,4 +45,25 @@ export function useLiveClientProfile({ language, lob }: { language: "en" | "es";
   }, [controller]);
 
   return controller;
+}
+
+/** The screen watcher that finds who is on the call (lib/live-profile/caller-watch.ts). */
+export function useCallerWatcher(controller: LiveProfileController): CallerWatcher {
+  const { getToken } = useAuth();
+  const getTokenRef = useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
+  const [watcher] = useState(
+    () =>
+      new CallerWatcher(controller, async () => {
+        try {
+          return (await getTokenRef.current()) ?? null;
+        } catch {
+          return null;
+        }
+      })
+  );
+  useEffect(() => () => watcher.stop(), [watcher]);
+  return watcher;
 }

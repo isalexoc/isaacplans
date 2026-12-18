@@ -130,6 +130,63 @@ function offline() {
   check("empty profile still makes a valid note", formatProfileNote(emptyProfile(now), { language: "es" }).includes("Sin datos"));
 }
 
+async function callerRules() {
+  console.log("\nWho is on the call (LiveProfileController.onCallerSeen)");
+  const { LiveProfileController } = await import("@/lib/live-profile/controller");
+  // Fake server: two CRM contacts; profile saves always succeed.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.startsWith("/api/admin/live-profile?contactId=")) {
+      const id = decodeURIComponent(url.split("=")[1]);
+      return json({ ok: true, id: null, contactId: id, profile: emptyProfile(), contactName: id === "cA" ? "Ana Rivera" : "José Martínez", crmSyncedAt: null });
+    }
+    if (url === "/api/admin/live-profile" && init?.method === "PUT") return json({ ok: true, id: "lcp_x" });
+    return json({ ok: false });
+  }) as typeof fetch;
+  const ana = { id: "cA", name: "Ana Rivera", phone: "+14045550123", email: "" };
+  const jose = { id: "cB", name: "José Martínez", phone: "+17135550199", email: "" };
+  const seen = (phone: string, name: string, contacts: typeof ana[], kind: "phone" | "name" | "none") => ({
+    reading: { inCall: true, app: "whatsapp", phone, name, direction: "unknown" },
+    match: { kind, contacts },
+  });
+  const make = () => new LiveProfileController({ getAuthToken: async () => null, getContext: () => ({ language: "es" as const, lob: "finalExpense" }) });
+
+  let c = make();
+  await c.onCallerSeen(seen("(404) 555-0123", "Ana Rivera", [ana], "phone"));
+  check("empty profile + exact phone match → linked by itself", c.state.get().contact?.id === "cA" && c.state.get().caller?.status === "linked" && c.state.get().caller?.auto === true);
+  await c.onCallerSeen(seen("(404) 555-0123", "Ana Rivera", [ana], "phone"));
+  check("same caller again → nothing changes", c.state.get().caller?.auto === true);
+  await c.onCallerSeen(seen("+1 713-555-0199", "José Martínez", [jose], "phone"));
+  check("a different caller while linked → «Nueva llamada», contact untouched", c.state.get().contact?.id === "cA" && c.state.get().caller?.status === "new-call");
+  await c.startNewProfileFor(jose);
+  check("«Perfil nuevo» → fresh profile linked to the new caller", c.state.get().contact?.id === "cB" && Object.keys(c.state.get().profile.fields).length === 0);
+
+  c = make();
+  c.setField("age", "70");
+  await c.onCallerSeen(seen("(404) 555-0123", "", [ana], "phone"));
+  check("facts from this call, no caller seen yet → still links by itself", c.state.get().contact?.id === "cA");
+
+  c = make();
+  c.setField("age", "70");
+  await c.onCallerSeen(seen("(305) 555-0178", "", [], "none"));
+  check("number not in the CRM → kept in the profile's phone", c.state.get().profile.fields.phone?.value === "3055550178" && c.state.get().caller?.status === "unknown");
+  await c.onCallerSeen(seen("(404) 555-0123", "Ana Rivera", [ana], "phone"));
+  check("next caller after an unlinked one → asks, never merges into Ana", !c.state.get().contact && c.state.get().caller?.status === "new-call");
+
+  c = make();
+  await c.onCallerSeen(seen("", "María", [ana, jose], "name"));
+  check("a name only → suggestions, nothing linked", !c.state.get().contact && c.state.get().caller?.status === "suggest" && c.state.get().caller?.contacts.length === 2);
+  await c.confirmCaller(jose);
+  check("picking a suggestion links it", c.state.get().contact?.id === "cB" && c.state.get().caller?.status === "linked");
+
+  c = make();
+  await c.onCallerSeen({ reading: { inCall: false, app: "none", phone: "", name: "", direction: "unknown" }, match: { kind: "none", contacts: [] } });
+  check("no active call on screen → nothing happens", c.state.get().caller === null);
+  globalThis.fetch = realFetch;
+}
+
 type Expect = (p: ClientProfile) => [string, boolean][];
 
 type Line = string | { agent: string };
@@ -302,6 +359,7 @@ async function live() {
 
 (async () => {
   offline();
+  await callerRules();
   if (process.argv.includes("--live")) await live();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

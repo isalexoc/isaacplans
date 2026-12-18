@@ -39,6 +39,9 @@ interface UseLiveObjectionListenerArgs {
   onClientSpeech?: (text: string, at: number) => void;
   /** Each finished sentence of the agent (only when his microphone is on), as profile context. */
   onAgentSpeech?: (text: string, at: number) => void;
+  /** The shared screen is live / stopped (the client profile reads who is on the call from it). */
+  onShareStarted?: (stream: MediaStream) => void;
+  onShareEnded?: () => void;
 }
 
 export interface LiveObjectionListener {
@@ -65,13 +68,19 @@ export function useLiveObjectionListener({
   enabled,
   onClientSpeech,
   onAgentSpeech,
+  onShareStarted,
+  onShareEnded,
 }: UseLiveObjectionListenerArgs): LiveObjectionListener {
   const onClientSpeechRef = useRef(onClientSpeech);
   const onAgentSpeechRef = useRef(onAgentSpeech);
+  const onShareStartedRef = useRef(onShareStarted);
+  const onShareEndedRef = useRef(onShareEnded);
   useEffect(() => {
     onClientSpeechRef.current = onClientSpeech;
     onAgentSpeechRef.current = onAgentSpeech;
-  }, [onClientSpeech, onAgentSpeech]);
+    onShareStartedRef.current = onShareStarted;
+    onShareEndedRef.current = onShareEnded;
+  }, [onClientSpeech, onAgentSpeech, onShareStarted, onShareEnded]);
 
   const { getToken } = useAuth();
   const getTokenRef = useRef(getToken);
@@ -115,6 +124,8 @@ export function useLiveObjectionListener({
         onEnded: setEnded,
         onClientSpeech: (text, at) => onClientSpeechRef.current?.(text, at),
         onAgentSpeech: (text, at) => onAgentSpeechRef.current?.(text, at),
+        onShareStarted: (stream) => onShareStartedRef.current?.(stream),
+        onShareEnded: () => onShareEndedRef.current?.(),
       })
   );
 

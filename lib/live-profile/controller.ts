@@ -5,6 +5,8 @@ import {
   applyExtraction,
   emptyProfile,
   factCount,
+  nameKey,
+  phoneDigits,
   removeListItem,
   setFieldByAgent,
   summarizeForModel,
@@ -65,6 +67,30 @@ export interface CrmState {
   error: string | null;
 }
 
+/** Who the shared screen shows on the call (lib/live-profile/caller-watch.ts → /api/admin/live-profile/caller). */
+export interface CallerState {
+  phone: string;
+  name: string;
+  app: string;
+  contacts: ContactHit[];
+  /**
+   * linked: the profile is this caller's contact (auto=true when the app linked it by itself);
+   * suggest: no exact phone match, these contacts may be them; unknown: not in the CRM;
+   * new-call: a different caller while the profile already belongs to someone.
+   */
+  status: "linked" | "suggest" | "unknown" | "new-call";
+  /** The screen's number matched exactly one CRM contact (contacts[0]). */
+  exact: boolean;
+  auto: boolean;
+  dismissed: boolean;
+  at: number;
+}
+
+export interface CallerReadingResult {
+  reading: { inCall: boolean; app: string; phone: string; name: string; direction: string };
+  match: { kind: "phone" | "name" | "none"; contacts: ContactHit[] };
+}
+
 export interface ProfileViewState {
   profile: ClientProfile;
   recordId: string | null;
@@ -77,6 +103,7 @@ export interface ProfileViewState {
   problem: string | null;
   /** Keys that just changed ("field:age", "condition:<id>"…) → when. */
   highlights: Record<string, number>;
+  caller: CallerState | null;
 }
 
 export interface ContactHit {
@@ -105,8 +132,12 @@ function freshState(): ProfileViewState {
     extracting: false,
     problem: null,
     highlights: {},
+    caller: null,
   };
 }
+
+/** A profile this young, with no other caller seen, belongs to the call that is up now. */
+const FRESH_PROFILE_MS = 10 * 60_000;
 
 function nameOf(profile: ClientProfile): string {
   return [profile.fields.firstName?.value, profile.fields.lastName?.value].filter(Boolean).join(" ");
@@ -125,6 +156,9 @@ export class LiveProfileController {
   private saving: Promise<void> | null = null;
   /** Bumped by reset(), so an answer that arrives for the previous client is dropped. */
   private generation = 0;
+  /** The caller last seen on screen (phone digits or name), and when this profile was started. */
+  private lastCallerKey: string | null = null;
+  private profileStartedAt = Date.now();
 
   constructor(private readonly options: ControllerOptions) {}
 
@@ -342,6 +376,8 @@ export class LiveProfileController {
   /** Shows a saved profile the server already loaded (the profile page renders it on the server). */
   openRecord(record: { id: string; contactId: string | null; profile: ClientProfile; crmSyncedAt: string | null }): void {
     this.generation += 1;
+    this.lastCallerKey = null;
+    this.profileStartedAt = Date.now();
     this.pending = [];
     this.context = [];
     this.agentBuffer = [];
@@ -370,6 +406,8 @@ export class LiveProfileController {
       if (!res?.ok) return false;
     }
     this.generation += 1;
+    this.lastCallerKey = null;
+    this.profileStartedAt = Date.now();
     this.pending = [];
     this.context = [];
     this.agentBuffer = [];
@@ -381,10 +419,110 @@ export class LiveProfileController {
   async reset(): Promise<void> {
     await this.saveNow();
     this.generation += 1;
+    this.lastCallerKey = null;
+    this.profileStartedAt = Date.now();
     this.pending = [];
     this.context = [];
     this.agentBuffer = [];
     this.state.set(freshState());
+  }
+
+  // ─── who is on the call (read from the shared screen) ────────────────────
+
+  /**
+   * What the screen shows on the call, with its CRM matches. The rules that keep a client's facts out
+   * of someone else's contact:
+   *   - an exact phone match links by itself ONLY when the profile belongs to this call: nothing is
+   *     linked yet, no other caller was seen for it, and it is fresh (or empty);
+   *   - a different caller while the profile belongs to someone becomes a «Nueva llamada» banner —
+   *     never a silent switch;
+   *   - a name only (WhatsApp often shows a saved name) is a suggestion to confirm;
+   *   - a number that is not in the CRM goes into the profile's phone so it is not lost.
+   */
+  async onCallerSeen(result: CallerReadingResult): Promise<void> {
+    const { reading, match } = result;
+    if (!reading.inCall) return;
+    const digits = phoneDigits(reading.phone) ?? "";
+    const key = digits || nameKey(reading.name);
+    if (!key || key === this.lastCallerKey) return;
+    const firstCaller = this.lastCallerKey === null;
+    this.lastCallerKey = key;
+
+    const now = Date.now();
+    const st = this.state.get();
+    const exact = match.kind === "phone" && match.contacts.length === 1 ? match.contacts[0] : null;
+    const base = {
+      phone: digits,
+      name: reading.name,
+      app: reading.app,
+      contacts: match.contacts,
+      exact: Boolean(exact),
+      auto: false,
+      dismissed: false,
+      at: now,
+    };
+
+    if (exact && st.contact?.id === exact.id) {
+      this.patch({ caller: { ...base, status: "linked" } });
+      return;
+    }
+    const ownsThisCall =
+      !st.contact && (factCount(st.profile) === 0 || (firstCaller && now - this.profileStartedAt < FRESH_PROFILE_MS));
+
+    if (exact && ownsThisCall) {
+      await this.linkContact(exact);
+      this.patch({ caller: { ...base, status: "linked", auto: true } });
+      return;
+    }
+    if (!ownsThisCall) {
+      this.patch({ caller: { ...base, status: "new-call" } });
+      return;
+    }
+    if (digits && !st.profile.fields.phone) {
+      const where = reading.app === "whatsapp" ? "WhatsApp" : reading.app === "kixie" ? "Kixie" : "la pantalla";
+      const { profile } = applyExtraction(st.profile, {
+        facts: [{ field: "phone", value: digits, evidence: `visto en ${where}` }],
+        conditions: [],
+        medications: [],
+        hospitalizations: [],
+        products: [],
+      });
+      if (profile !== st.profile) {
+        this.patch({ profile });
+        this.scheduleSave();
+      }
+    }
+    this.patch({ caller: { ...base, status: match.contacts.length ? "suggest" : "unknown" } });
+  }
+
+  /** «Perfil nuevo» on a new call: saves the current profile, starts one for this caller. */
+  async startNewProfileFor(hit: ContactHit | null): Promise<void> {
+    const caller = this.state.get().caller;
+    const key = this.lastCallerKey;
+    await this.reset();
+    this.lastCallerKey = key;
+    if (hit) {
+      await this.linkContact(hit);
+      if (caller) this.patch({ caller: { ...caller, status: "linked", auto: false, dismissed: false } });
+    } else if (caller) {
+      if (caller.phone) this.update(applyExtraction(this.state.get().profile, {
+        facts: [{ field: "phone", value: caller.phone, evidence: "visto en la pantalla" }],
+        conditions: [], medications: [], hospitalizations: [], products: [],
+      }).profile);
+      this.patch({ caller: { ...caller, status: caller.contacts.length ? "suggest" : "unknown" } });
+    }
+  }
+
+  /** The agent picked one of the suggested contacts. */
+  async confirmCaller(hit: ContactHit): Promise<void> {
+    await this.linkContact(hit);
+    const caller = this.state.get().caller;
+    if (caller) this.patch({ caller: { ...caller, status: "linked", auto: false } });
+  }
+
+  dismissCaller(): void {
+    const caller = this.state.get().caller;
+    if (caller) this.patch({ caller: { ...caller, dismissed: true } });
   }
 
   // ─── the CRM note ────────────────────────────────────────────────────────

@@ -29,7 +29,7 @@ import LiveObjectionDock from "@/components/objections/live-objection-dock";
 import LiveListenPanel from "@/components/objections/live-listen-panel";
 import { useLiveObjectionListener } from "@/hooks/use-live-objection-listener";
 import ClientProfilePanel from "@/components/live-profile/client-profile-panel";
-import { useLiveClientProfile } from "@/hooks/use-live-client-profile";
+import { useCallerWatcher, useLiveClientProfile } from "@/hooks/use-live-client-profile";
 import { readCaptureMic } from "@/lib/live-objections/preferences";
 
 interface LineOfBusiness {
@@ -141,6 +141,10 @@ export default function PresentationsDashboard({
   const onClientSpeech = useCallback((text: string) => clientProfile.ingest(text), [clientProfile]);
   // His own voice (only if he turned it on): context for the client's short answers, never facts.
   const onAgentSpeech = useCallback((text: string) => clientProfile.ingestAgent(text), [clientProfile]);
+  // Who is on the call, read from the shared screen (works for the CRM dialer, Kixie and WhatsApp).
+  const callerWatcher = useCallerWatcher(clientProfile);
+  const onShareStarted = useCallback((stream: MediaStream) => callerWatcher.start(stream), [callerWatcher]);
+  const onShareEnded = useCallback(() => callerWatcher.stop(), [callerWatcher]);
 
   const live = useLiveObjectionListener({
     objections,
@@ -149,6 +153,8 @@ export default function PresentationsDashboard({
     enabled: liveListenEnabled,
     onClientSpeech,
     onAgentSpeech,
+    onShareStarted,
+    onShareEnded,
   });
 
   const liveObjection = useMemo(
@@ -438,6 +444,7 @@ export default function PresentationsDashboard({
           open={profileOpen}
           onOpenChange={setProfileOpen}
           listening={live.isListening}
+          onNewClient={() => callerWatcher.checkSoon()}
         />
       )}
     </div>

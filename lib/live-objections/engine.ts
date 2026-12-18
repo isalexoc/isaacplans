@@ -157,6 +157,13 @@ export interface LiveListenerCallbacks {
    * client profile's context — never matched against objections, whose triggers are client phrases.
    */
   onAgentSpeech?: (text: string, at: number) => void;
+  /**
+   * The share is live: its video shows the agent's screen (the call tab, or the whole screen with
+   * Kixie / WhatsApp), which the live client profile reads to find who is on the call. Called once
+   * per session; `onShareEnded` when it stops.
+   */
+  onShareStarted?: (stream: MediaStream) => void;
+  onShareEnded?: () => void;
 }
 
 interface TokenResponse {
@@ -463,6 +470,7 @@ export class LiveListenerEngine {
     this.setStatus("connecting", now);
     this.report("start");
     void this.openSocket();
+    this.cb.onShareStarted?.(stream);
   }
 
   /** Ends the session. `user` is his own Stop button; anything else is shown as a notice. */
@@ -537,6 +545,7 @@ export class LiveListenerEngine {
       void ctx.close().catch(() => undefined);
     }
 
+    if (this.session?.listening) this.cb.onShareEnded?.();
     this.session = null;
     this.window.reset();
     this.gate.reset();

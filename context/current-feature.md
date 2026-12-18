@@ -2,6 +2,30 @@
 
 ## Status
 
+Built (merged to main 2026-12-18): **Automatic linking of the client profile to the caller** (branch `feature/live-profile-autolink`, no
+migration, worktree `isaacplans-autolink`). Isaac's ask (2026-12-18): when a call starts — from the CRM dialer, Kixie or
+WhatsApp Business desktop — link or pre-fill «Perfil del cliente» by itself, without him doing it or the app guessing.
+- **Why the screen**: no dialer tells us a call STARTED — the CRM's Call Status workflow and Kixie's webhook fire at the
+  END (they feed the call summaries) and WhatsApp desktop has no hook — but all three show the other party on screen.
+- **`lib/live-profile/caller-watch.ts`** (browser): engine `onShareStarted/onShareEnded` hand it the shared video; every
+  15 s it grabs a frame (ImageCapture, 3 s timeout → video-element fallback for a still screen), compares a 64x36
+  grayscale thumbnail, and only sends when the screen changed (or every 90 s): JPEG ≤1568 px, ~25-35 KB.
+- **`lib/live-profile/caller.ts`** + `POST /api/admin/live-profile/caller`: Claude Opus 5.5 vision, low effort, strict
+  JSON (in_call, app, phone, name, direction), told to report the ACTIVE call only and ignore lists/history/the agent's
+  own number; CRM lookup by phone (agentCrmFindContactByPhone), else by name (≤3 suggestions). Frames never stored/logged.
+- **Rules** (`LiveProfileController.onCallerSeen`): auto-link only on ONE exact phone match AND a profile that belongs to
+  this call (nothing linked, no other caller seen, empty or <10 min old); a different caller while the profile belongs
+  to someone → «Nueva llamada» banner with «Perfil nuevo para …» (never a silent switch or merge); a name only →
+  one-click suggestions; not in the CRM → the number goes into the new `phone` field. New `phone` scalar (CRM pre-fill
+  too). Pill shows the linked contact's name; «Nuevo cliente» re-checks the screen. Start dialog says a screen picture
+  is read (never saved) and to keep the call window visible with Entire Screen.
+- **Verified**: Claude reading 5 invented screens (CRM call panel among a contact list + the agent's own number, a
+  dialer window, a WhatsApp-style call, an incoming +52 call, no call) 5/5 in 1.2-2.4 s; 10 offline rule checks
+  (42 total in `pnpm test:live-profile`); real Chrome harness with a synthetic shared screen, real watcher + real Claude +
+  a pretend CRM: 7/7 (no call → nothing, unchanged screens skipped, exact match → linked by itself, different caller →
+  «Nueva llamada», «Perfil nuevo» → new caller, WhatsApp unknown caller while linked → «Nueva llamada»); banner
+  screenshots; tsc; `pnpm build`. Merged and pushed with Isaac's OK on 2026-12-18. **Not verified**: Isaac's real CRM / Kixie / WhatsApp screens.
+
 Built (merged to main 2026-12-18): **Client profiles in the CRM, a profiles page, and the agent's voice** (branch `feature/client-profiles-crm`,
 migration `0057_live_profile_crm_note`, worktree `isaacplans-profiles`). Isaac's asks (2026-12-18): «Guardar en el CRM»
 and a «Perfiles de clientes» admin page (NOT CRM custom fields: he does not want his CRM heavier), and hearing his voice so
