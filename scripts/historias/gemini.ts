@@ -120,3 +120,22 @@ export async function imageGenerate(prompt: string, refs: string[], outPath: str
   }
   throw new Error(`image generation failed: ${lastErr}`);
 }
+
+export type Heard = { who: "man" | "woman" | "boy" | "girl" | "unclear"; style: string; sure: "low" | "medium" | "high" };
+
+/**
+ * Who is speaking in each clip, by ear (gemini-3.1-pro). Asked neutrally, never "is this a woman?": a primed judge
+ * hears what it is told to look for. Tested blind on 2026-12-18 with men, a woman and a girl as controls: all right.
+ */
+export async function whoSpeaks(mp3s: string[]): Promise<Heard[]> {
+  const parts: unknown[] = [{ text: "Listen to each numbered audio clip and describe who is speaking, from the voice alone. For each clip: who (man, woman, boy, girl, or unclear), the way they speak (normal, shouting, laughing, whispering, other), and how sure you are (low, medium, high). Answer only with JSON: [{\"clip\": n, \"who\": \"...\", \"style\": \"...\", \"sure\": \"...\"}]." }];
+  mp3s.forEach((f, i) => parts.push({ text: `Clip ${i + 1}:` }, { inline_data: { mime_type: "audio/mpeg", data: readFileSync(f).toString("base64") } }));
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key() }, signal: AbortSignal.timeout(120_000),
+    body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json" } }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`gemini listen HTTP ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
+  const list = JSON.parse(j.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") || "[]") as ({ clip: number } & Heard)[];
+  return mp3s.map((_, i) => list.find((x) => x.clip === i + 1) ?? { who: "unclear", style: "", sure: "low" });
+}
