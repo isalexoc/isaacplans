@@ -59,6 +59,7 @@
     "test:threads-renewal": "tsx --conditions=react-server scripts/test-threads-renewal.ts",
     "test:social-comments": "tsx scripts/test-social-comments.ts",
     "test:historias-share": "tsx scripts/test-historias-share.ts",
+    "test:live-profile": "tsx --conditions=react-server scripts/test-live-profile.ts",
     "social:comments-schedule": "tsx scripts/social-comments-schedule.ts"
   },
   "dependencies": {

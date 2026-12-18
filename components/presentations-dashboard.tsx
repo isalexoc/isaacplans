@@ -12,6 +12,7 @@ import {
   Heart,
   Phone,
   Languages,
+  UserRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,8 @@ import LiveListenControl from "@/components/objections/live-listen-control";
 import LiveObjectionDock from "@/components/objections/live-objection-dock";
 import LiveListenPanel from "@/components/objections/live-listen-panel";
 import { useLiveObjectionListener } from "@/hooks/use-live-objection-listener";
+import ClientProfilePanel from "@/components/live-profile/client-profile-panel";
+import { useLiveClientProfile } from "@/hooks/use-live-client-profile";
 
 interface LineOfBusiness {
   id: ObjectionLob;
@@ -130,11 +133,18 @@ export default function PresentationsDashboard({
     [objections, openObjectionId]
   );
 
+  // The live client profile fills itself from what the client says on the call (the listener hands
+  // it each finished sentence) and is what carrier quotes and e-app autofill will read next.
+  const clientProfile = useLiveClientProfile({ language, lob: activeTab });
+  const [profileOpen, setProfileOpen] = useState(false);
+  const onClientSpeech = useCallback((text: string) => clientProfile.ingest(text), [clientProfile]);
+
   const live = useLiveObjectionListener({
     objections,
     lob: activeTab,
     language,
     enabled: liveListenEnabled,
+    onClientSpeech,
   });
 
   const liveObjection = useMemo(
@@ -184,7 +194,7 @@ export default function PresentationsDashboard({
   }, []);
 
   return (
-    <div className="w-full">
+    <div className={cn("w-full", liveListenEnabled && profileOpen && "lg:pr-[23.5rem]")}>
       {/* Header Section */}
       <div className="mb-6 md:mb-8">
         <div className="flex items-center gap-2 md:gap-3 mb-3 md:mb-4">
@@ -221,6 +231,18 @@ export default function PresentationsDashboard({
                 Español
               </Button>
             </div>
+
+            {liveListenEnabled && (
+              <Button
+                variant={profileOpen ? "default" : "outline"}
+                size="sm"
+                onClick={() => setProfileOpen((open) => !open)}
+                className="h-8 gap-1.5 text-xs font-semibold"
+              >
+                <UserRound className="h-3.5 w-3.5" />
+                {language === "en" ? "Client profile" : "Perfil del cliente"}
+              </Button>
+            )}
 
             {liveListenEnabled && (
               <div className="flex flex-col items-stretch sm:items-end">
@@ -404,6 +426,16 @@ export default function PresentationsDashboard({
         onRestart={() => void live.arm()}
         onDismissEnded={live.dismissEnded}
       />
+
+      {liveListenEnabled && (
+        <ClientProfilePanel
+          controller={clientProfile}
+          language={language}
+          open={profileOpen}
+          onOpenChange={setProfileOpen}
+          listening={live.isListening}
+        />
+      )}
     </div>
   );
 }

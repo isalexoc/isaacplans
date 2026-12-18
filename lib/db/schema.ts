@@ -1859,3 +1859,21 @@ export const socialCommentSources = pgTable("social_comment_sources", {
   note:      text("note"),
   checkedAt: timestamp("checked_at").defaultNow().notNull(),
 });
+
+/**
+ * Live client profiles (lib/live-profile): what the agent learned about a client on calls — age, state,
+ * health, medications, immigration status, what they want. The whole profile is ONE encrypted string
+ * (INTAKE_ENCRYPTION_KEY, same as the intake sessions), so no column holds readable personal data.
+ * Never the call transcript: only the structured facts.
+ */
+export const liveClientProfiles = pgTable("live_client_profiles", {
+  id:          text("id").primaryKey(),
+  ownerUserId: text("owner_user_id").notNull(),          // Clerk id of the agent
+  contactId:   text("contact_id"),                       // Agent CRM contact, once linked
+  data:        text("data").notNull(),                   // encrypted ClientProfile JSON
+  createdAt:   timestamp("created_at").defaultNow().notNull(),
+  updatedAt:   timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  ownerContactIdx: uniqueIndex("live_client_profiles_owner_contact_idx").on(t.ownerUserId, t.contactId),
+  updatedIdx:      index("live_client_profiles_updated_idx").on(t.ownerUserId, t.updatedAt),
+}));

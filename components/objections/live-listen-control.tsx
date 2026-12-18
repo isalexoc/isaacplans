@@ -34,9 +34,11 @@ import { END_COPY } from "@/components/objections/live-listen-copy";
  * dialer does not — for those, Entire Screen with "system audio" is what carries the client.
  */
 
+// Updated 2026-12-17 when the live client profile started using what the client says (with Isaac's
+// OK): the tool now also finds options for the client, and the call is still never recorded.
 const DISCLOSURE = {
-  en: "Before we go on — I use a tool on my screen that follows our conversation so I can pull up the right answers for you. It is not recording anything. Is that okay?",
-  es: "Antes de continuar: uso una herramienta en mi pantalla que sigue nuestra conversación para encontrar las respuestas correctas. No se graba nada. ¿Está bien?",
+  en: "Before we go on — I use a tool on my screen that follows our conversation so I can find the right answers and options for you. The call is not being recorded. Is that okay?",
+  es: "Antes de continuar: uso una herramienta en mi pantalla que sigue nuestra conversación para encontrar las respuestas y las opciones correctas para usted. La llamada no se está grabando. ¿Está bien?",
 };
 
 const RULES = {
@@ -150,8 +152,8 @@ export default function LiveListenControl({
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {language === "en"
-                    ? "Only the call tab's audio is used, and only while this is on. Your microphone is never opened. Nothing is recorded and no transcript is saved — the text lives in this tab and disappears when you stop."
-                    : "Solo se usa el audio de la pestaña de la llamada, y solo mientras esto esté activo. Tu micrófono nunca se abre. No se graba nada ni se guarda ninguna transcripción: el texto vive en esta pestaña y desaparece al parar."}
+                    ? "Only the call's audio is used, and only while this is on. Your microphone is never opened. Nothing is recorded and the conversation is never saved: what the client says brings up objection answers and fills the client profile (age, state, health, status), and only those profile facts are kept, encrypted."
+                    : "Solo se usa el audio de la llamada, y solo mientras esto esté activo. Tu micrófono nunca se abre. No se graba nada ni se guarda la conversación: lo que dice el cliente sirve para mostrar respuestas a objeciones y llenar su perfil (edad, estado, salud, estatus), y solo esos datos del perfil se guardan, cifrados."}
                 </p>
               </div>
             </AlertDialogDescription>

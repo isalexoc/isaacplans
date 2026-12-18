@@ -20,9 +20,12 @@ import type { LiveSessionReport, LiveStopReason } from "./session-types";
  * would double the bill, add an echo problem, and on a Bluetooth headset flip the device to the
  * Hands-Free profile and degrade the call itself.
  *
- * WHAT IS STORED: no transcript, anywhere. Text lives in a 24-token window and dies on stop. The
- * server gets only a health report (lib/live-objections/session-types.ts): durations, counts and
- * error codes, so the AI credits page can say whether the tool has been holding up.
+ * WHAT IS STORED: no transcript, anywhere. The matcher's text lives in a 24-token window and dies on
+ * stop. Finished sentences are handed to `onClientSpeech` for the live client profile, which sends
+ * them to Claude to pull out facts (age, state, health, immigration status…) and saves only those
+ * facts, encrypted — never the sentences (Isaac approved this on 2026-12-17; the disclosure line in
+ * components/objections/live-listen-control.tsx says so). The server also gets a health report
+ * (lib/live-objections/session-types.ts): durations, counts and error codes.
  *
  * WHY IT IS BUILT AROUND "NEVER STOP" (December 2026 audit, after "sometimes it works, sometimes it
  * doesn't" on IUL calls that run up to two hours):
@@ -142,6 +145,11 @@ export interface LiveListenerCallbacks {
   onState: (state: { status: ListenStatus; startedAt: number | null }) => void;
   onSuggestion: (objectionId: string) => void;
   onEnded: (ended: ListenEnded | null) => void;
+  /**
+   * Each finished sentence the client says (committed transcript), for the live client profile
+   * (lib/live-profile/controller.ts). Optional: without it nothing leaves the browser but audio.
+   */
+  onClientSpeech?: (text: string, at: number) => void;
 }
 
 interface TokenResponse {
@@ -847,6 +855,7 @@ export class LiveListenerEngine {
 
     const fired = this.gate.accept(candidate, snapshot.committedCount, now);
     if (fired) this.cb.onSuggestion(fired.objectionId);
+    if (isFinal) this.cb.onClientSpeech?.(text, now);
   }
 
   private onFrame(pcm: ArrayBuffer, peak: number): void {
