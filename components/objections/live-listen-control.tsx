@@ -56,12 +56,12 @@ const RULES = {
 const SHARING_STEPS = {
   en: [
     'Calling from the CRM in Chrome: "Chrome Tab" pane → the CRM tab → leave "Also share tab audio" ticked.',
-    'Calling from Kixie or any other dialer: "Entire Screen" pane → tick "Also share system audio".',
+    'Calling from Kixie, WhatsApp or any other dialer: "Entire Screen" pane → tick "Also share system audio" (keep the call window visible, so the client is linked by itself).',
     "Never the \"Window\" pane: a window share has no audio at all.",
   ],
   es: [
     "Si llamas desde el CRM en Chrome: «Pestaña de Chrome» → la pestaña del CRM → deja marcado «Compartir también el audio de la pestaña».",
-    "Si llamas desde Kixie u otro marcador: «Pantalla completa» → marca «Compartir también el audio del sistema».",
+    "Si llamas desde Kixie, WhatsApp u otro marcador: «Pantalla completa» → marca «Compartir también el audio del sistema» (deja la ventana de la llamada a la vista, así el cliente se vincula solo).",
     "Nunca «Ventana»: compartir una ventana no lleva audio.",
   ],
 };
@@ -175,8 +175,8 @@ export default function LiveListenControl({
                 </label>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {language === "en"
-                    ? `Only the call's audio${captureMic ? " and your microphone" : ""} ${captureMic ? "are" : "is"} used, and only while this is on.${captureMic ? "" : " Your microphone is never opened."} Nothing is recorded and the conversation is never saved: what is said brings up objection answers and fills the client profile (age, state, health, status), and only those profile facts are kept, encrypted.`
-                    : `Solo se usa el audio de la llamada${captureMic ? " y tu micrófono" : ""}, y solo mientras esto esté activo.${captureMic ? "" : " Tu micrófono nunca se abre."} No se graba nada ni se guarda la conversación: lo que se dice sirve para mostrar respuestas a objeciones y llenar el perfil del cliente (edad, estado, salud, estatus), y solo esos datos del perfil se guardan, cifrados.`}
+                    ? `Only the call's audio${captureMic ? " and your microphone" : ""} ${captureMic ? "are" : "is"} used, and only while this is on.${captureMic ? "" : " Your microphone is never opened."} To link the right client, a picture of the shared screen is read now and then to see who is on the call (never saved). Nothing is recorded and the conversation is never saved: what is said brings up objection answers and fills the client profile (age, state, health, status), and only those profile facts are kept, encrypted.`
+                    : `Solo se usa el audio de la llamada${captureMic ? " y tu micrófono" : ""}, y solo mientras esto esté activo.${captureMic ? "" : " Tu micrófono nunca se abre."} Para vincular al cliente correcto, de vez en cuando se lee una imagen de la pantalla compartida para ver quién está en la llamada (no se guarda). No se graba nada ni se guarda la conversación: lo que se dice sirve para mostrar respuestas a objeciones y llenar el perfil del cliente (edad, estado, salud, estatus), y solo esos datos del perfil se guardan, cifrados.`}
                 </p>
               </div>
             </AlertDialogDescription>

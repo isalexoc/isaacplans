@@ -41,7 +41,7 @@ export const IMMIGRATION_STATUSES = [
   "other",
 ] as const;
 
-type FieldType = "text" | "int" | "money" | "date" | "state" | "bool" | "enum";
+type FieldType = "text" | "int" | "money" | "date" | "state" | "bool" | "enum" | "phone";
 export type ProfileGroup = "person" | "health" | "immigration" | "coverage" | "work";
 
 interface FieldDef {
@@ -73,6 +73,7 @@ export const SCALAR_FIELDS = {
   state: { group: "person", type: "state", es: "Estado", en: "State" },
   city: { group: "person", type: "text", es: "Ciudad", en: "City" },
   zip: { group: "person", type: "text", es: "Código postal", en: "ZIP" },
+  phone: { group: "person", type: "phone", es: "Teléfono", en: "Phone" },
 
   heightIn: { group: "health", type: "int", es: "Estatura", en: "Height" },
   weightLb: { group: "health", type: "int", es: "Peso", en: "Weight" },
@@ -293,7 +294,26 @@ export function normalizeScalar(key: ScalarKey, raw: unknown): ScalarValue | nul
     }
     case "enum":
       return def.options?.includes(text) ? text : null;
+    case "phone":
+      return phoneDigits(text);
   }
+}
+
+/**
+ * A phone number as digits: a US number as its 10 digits, an international one (WhatsApp) as its
+ * digits with the country code. Null when it is too short to be a number.
+ */
+export function phoneDigits(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
+  if (digits.length >= 10 && digits.length <= 15) return digits;
+  return null;
+}
+
+/** (540) 555-0101 for a US number, +52 55 1234 5678 style digits for others. */
+export function formatPhone(digits: string): string {
+  if (/^\d{10}$/.test(digits)) return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return `+${digits}`;
 }
 
 /** Whole years between a YYYY-MM-DD birth date and `now`. */
@@ -575,5 +595,6 @@ export function formatValue(key: ScalarKey, value: ScalarValue, language: Profil
   if (key === "weightLb" && typeof value === "number") return `${value} lb`;
   if (def.type === "money" && typeof value === "number") return `$${value.toLocaleString("en-US")}`;
   if (def.type === "enum") return OPTION_LABELS[String(value)]?.[language] ?? String(value);
+  if (def.type === "phone") return formatPhone(String(value));
   return String(value);
 }

@@ -113,7 +113,7 @@ Field formats (facts[].value is always a string):
 - age: whole years. If only the birth year is said, use today's year minus it. dob: YYYY-MM-DD, only when the full date is said.
 - sex: male | female, only when explicit or unmistakable from how they speak about themselves ("soy viuda", "estoy embarazada").
 - maritalStatus: single | married | partner | divorced | widowed.
-- state: the two-letter USPS code of the US state where the insured lives (a city is enough: Houston = TX, Miami = FL). city: the city. zip: digits only.
+- state: the two-letter USPS code of the US state where the insured lives (a city is enough: Houston = TX, Miami = FL). city: the city. zip: digits only. phone: only if the client says their own number, digits only.
 - heightIn: total inches (5 pies 6 = 66; 1.70 m = 67). weightLb: pounds (80 kilos = 176).
 - tobacco: never | current | former. tobaccoType: what they use or used (cigarros, vape, puros, tabaco de mascar, marihuana). tobaccoQuitYearsAgo: whole years since they quit.
 - immigrationStatus: us_citizen | permanent_resident (green card, "soy residente") | work_visa (H-2A, H-1B and other work visas) | work_permit (a work permit/EAD without a visa: "tengo permiso de trabajo") | daca | tps | asylum_pending | other_visa (tourist, student…) | no_status ("no tengo papeles") | other. visaType: the visa or permit as said. hasSsn / hasItin: "true" or "false" (an ITIN is not a Social Security number). yearsInUs: whole years. countryOfBirth: the country, in Spanish.
