@@ -12,7 +12,7 @@ import {
 } from "./config";
 import { askOnce, imageBlock } from "./claude";
 import { music as makeMusic, scribe, tts, type Word } from "./eleven";
-import { GeminiRefusedError, imageGenerate, omniGenerate } from "./gemini";
+import { GeminiRefusedError, imageGenerate, omniGenerate, whoSpeaks } from "./gemini";
 import {
   buildVoice, contactSheet, extractAudio, finalRender, fitUnder, lufs, master, phoneCopy, probe, sceneCuts, still, toFrames, videoSegment, type AudioPart,
 } from "./media";
@@ -448,7 +448,20 @@ async function makeScene(
     const extensionOnly = (bad: number[]) => (sc.extension.used && bad.every((i) => i >= sc.lines.length) && ids[0] && existsSync(`${gen}/${name}.mp4`) ? { path: `${gen}/${name}.mp4`, interactionId: ids[0] } : null);
     let covers: Cover[] = [], speakersNote = "one person";
     if (lines.length) {
-      const voices = wrongVoices(clip, spans, lines.map((l) => cast.get(l.speaker)!));
+      let voices = wrongVoices(clip, spans, lines.map((l) => cast.get(l.speaker)!));
+      if (voices.length) {
+        // Pitch only raises the question: a man shouting or laughing at a party sounds as high as a woman talking (Ep08,
+        // 2026-12-18: three good takes of Beto swinging at the piñata). Ears decide; when they can't, the take fails.
+        try {
+          const clips = await Promise.all(voices.map((v) => extractAudio(clip, `${qaDir}/${name}_voice${v.line}.mp3`, Math.max(0, spans[v.line].start - 0.1), spans[v.line].end + 0.2)));
+          const heard = await whoSpeaks(clips);
+          spend.add(`gemini listens ${name}`, 0.01 * clips.length);
+          const fits = (c: CastMember, h: (typeof heard)[number]) => h.sure !== "low" && (c.kind === "adult" ? (c.gender === "male" ? "man" : "woman") : c.gender === "male" ? "boy" : "girl") === h.who;
+          const cleared = voices.filter((v, i) => fits(cast.get(lines[v.line].speaker)!, heard[i]));
+          for (const [i, v] of voices.entries()) if (cleared.includes(v)) log(`  ${name}: line ${v.line} sounds high, but it is ${heard[i].who === "man" ? "a man" : heard[i].who} ${heard[i].style || "speaking"}: fine`);
+          voices = voices.filter((v) => !cleared.includes(v)).map((v) => ({ ...v, note: `${v.note} (heard as: ${heard[voices.indexOf(v)].who}, ${heard[voices.indexOf(v)].style})` }));
+        } catch (e) { log(`  ${name}: couldn't listen to it (${(e as Error).message.slice(0, 100)}); going by pitch`); }
+      }
       if (voices.length) {
         lastProblem = `wrong voice: ${voices.map((v) => v.note).join("; ")}`;
         carryBase = extensionOnly(voices.map((v) => v.line));
